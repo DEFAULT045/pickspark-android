@@ -34,6 +34,7 @@
 - 仅申请 `INTERNET` 权限（调用 API 用），无存储 / 定位 / 相机权限
 - 纯 Java + 系统 WebView，无原生 `.so`，64 位手机原生运行
 - debug 签名，覆盖安装旧版可保留数据
+- 历史版本：[v1.0.0](https://github.com/DEFAULT045/prompt-workbench-android/releases/tag/v1.0.0)（初始版本：无作品目录、颜色分组与背景设置，右上角为「设置与 API」；源码见 `v1.0.0` 标签）
 
 ## 🛠️ 从源码构建
 
