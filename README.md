@@ -27,7 +27,7 @@
 
 ## 📱 安装
 
-从 [Releases](https://github.com/DEFAULT045/pickspark-android/releases/latest) 下载 `PickSpark-v1.0.0-安卓.apk`（约 18 MB）：
+从 [Releases](https://github.com/DEFAULT045/pickspark-android/releases/latest) 下载 `PickSpark-v1.0.0.apk`（约 18 MB）：
 
 - 包名 `com.pickspark.app`（新包名，可与旧版 `com.promptworkbench.app` 并存，数据独立）
 - versionName 1.0.0 · versionCode 5 · minSdk 24（Android 7.0+）· targetSdk 35 · 竖屏
