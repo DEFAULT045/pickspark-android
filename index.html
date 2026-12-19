@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#F3EEE3" />
+  <meta name="color-scheme" content="light" />
+  <title>提示词工作台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2318150F'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23D23A20' stroke-width='5'/%3E%3Ctext x='32' y='42' font-size='28' font-weight='900' text-anchor='middle' fill='%23F2ECE3' font-family='serif'%3E%E8%AF%8D%3C/text%3E%3C/svg%3E" />
+</head>
+<body>
+  <div id="app">
+    <div id="boot" class="boot">
+      <div class="boot-kicker">PROMPT WORKBENCH</div>
+      <div class="boot-title">提示词<br />工作台</div>
+      <div class="boot-bar"><i></i></div>
+      <div class="boot-note" id="bootNote">正在装填词库…</div>
+    </div>
+
+    <header class="topbar" id="topbar" hidden>
+      <div class="brand">
+        <div class="brand-kicker">
+          <span>PROMPT WORKBENCH</span>
+          <span class="brand-vol">VOL.01</span>
+        </div>
+        <h1 class="brand-title">提示词工作台<span class="brand-stamp" aria-hidden="true">词</span></h1>
+      </div>
+      <button class="icon-btn" id="btnSettings" aria-label="设置与 API">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.3"/><circle cx="8" cy="17" r="2.3"/></svg>
+      </button>
+    </header>
+
+    <div class="issuebar" id="issuebar" hidden>
+      <span id="statTags">— 词条</span>
+      <span class="dot">·</span>
+      <span id="statRoles">— 角色</span>
+      <span class="dot">·</span>
+      <span>50 画风</span>
+      <button class="api-pill" id="apiPill" aria-label="API 状态与设置">
+        <i class="api-dot" id="apiDot"></i><span id="apiPillText">API 未配置</span>
+      </button>
+    </div>
+
+    <main class="view" id="view" hidden></main>
+
+    <div class="gen-dock" id="genDock" hidden></div>
+
+    <nav class="tabbar" id="tabbar" aria-label="主导航" hidden>
+      <button class="tab" data-tab="library" aria-label="词库">
+        <span class="tab-top"><span class="tab-no">01</span>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        </span>
+        <span class="tab-name">词库</span>
+      </button>
+      <button class="tab" data-tab="selected" aria-label="已选">
+        <span class="tab-top"><span class="tab-no">02</span>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5" opacity=".45"/></svg>
+        </span>
+        <span class="tab-name">已选</span>
+        <span class="tab-badge" id="badgeSel" hidden>0</span>
+      </button>
+      <button class="tab" data-tab="results" aria-label="结果">
+        <span class="tab-top"><span class="tab-no">03</span>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 12h7M9 16h5"/></svg>
+        </span>
+        <span class="tab-name">结果</span>
+        <span class="tab-badge red" id="badgeRes" hidden>新</span>
+      </button>
+      <button class="tab" data-tab="draft" aria-label="草稿">
+        <span class="tab-top"><span class="tab-no">04</span>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/><path d="M14.5 6.5l3 3"/></svg>
+        </span>
+        <span class="tab-name">草稿</span>
+      </button>
+    </nav>
+  </div>
+
+  <div id="sheetRoot"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

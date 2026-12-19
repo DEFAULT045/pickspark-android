@@ -1,0 +1,112 @@
+{
+  "generate": [
+    {
+      "name": "single_char_full",
+      "req": {
+        "chars": [{"name": "博丽灵梦", "zh": "博丽灵梦", "en": "hakurei_reimu", "desc": "", "tags": [{"tag": "red_eyes", "weight": 1.2}]}],
+        "tags": [{"tag": "long_hair", "weight": 1}, {"tag": "cherry_blossoms", "weight": 1.3}],
+        "density": "normal", "neg": "full", "nsfw": false
+      }
+    },
+    {
+      "name": "single_char_simple_nsfw",
+      "req": {
+        "chars": [{"name": "博丽灵梦", "zh": "博丽灵梦", "en": "hakurei_reimu", "desc": "红白巫女服，微笑", "tags": [{"tag": "bow", "weight": 1}]}],
+        "tags": [{"tag": "bedroom", "weight": 1}, {"tag": "bouquet", "weight": 0.8}],
+        "density": "normal", "neg": "simple", "nsfw": true
+      }
+    },
+    {
+      "name": "global_only",
+      "req": {
+        "chars": [],
+        "tags": [{"tag": "black_hair", "weight": 1}, {"tag": "shirt", "weight": 1}, {"tag": "standing", "weight": 1.1}, {"tag": "bedroom", "weight": 1}, {"tag": "bouquet", "weight": 1}],
+        "density": "normal", "neg": "full", "nsfw": false
+      }
+    },
+    {
+      "name": "two_chars_app_autofill",
+      "req": {
+        "chars": [
+          {"name": "博丽灵梦", "zh": "博丽灵梦", "en": "hakurei_reimu", "tags": []},
+          {"name": "雾雨魔理沙", "zh": "雾雨魔理沙", "en": "kirisame_marisa", "tags": []}
+        ],
+        "tags": [{"tag": "black_hair", "weight": 1}],
+        "density": "normal", "neg": "full", "nsfw": false
+      }
+    },
+    {
+      "name": "three_chars_desc",
+      "req": {
+        "chars": [
+          {"name": "博丽灵梦", "zh": "博丽灵梦", "en": "hakurei_reimu", "desc": "红白巫女服，站在神社前", "tags": [{"tag": "smile", "weight": 1}]},
+          {"name": "雾雨魔理沙", "zh": "雾雨魔理沙", "en": "kirisame_marisa", "desc": "黑色魔女帽，骑着扫帚", "tags": []},
+          {"name": "十六夜咲夜", "zh": "十六夜咲夜", "en": "izayoi_sakuya", "desc": "女仆装，端着茶杯", "tags": [{"tag": "holding_cup", "weight": 1}]}
+        ],
+        "tags": [{"tag": "library", "weight": 1}],
+        "density": "complex", "neg": "full", "nsfw": false
+      }
+    },
+    {
+      "name": "chibi_compact",
+      "req": {
+        "chars": [{"name": "博丽灵梦", "zh": "博丽灵梦", "en": "hakurei_reimu", "desc": "", "tags": [{"tag": "smile", "weight": 1}, {"tag": "standing", "weight": 1}, {"tag": "red_eyes", "weight": 1}, {"tag": "long_hair", "weight": 1}, {"tag": "bow", "weight": 1}, {"tag": "shrine", "weight": 1}, {"tag": "sleeves", "weight": 1}, {"tag": "red_skirt", "weight": 1}, {"tag": "white_footwear", "weight": 1}, {"tag": "hair_ornament", "weight": 1}]}],
+        "tags": [{"tag": "chibi", "weight": 1}, {"tag": "cherry_blossoms", "weight": 1}, {"tag": "blue_sky", "weight": 1}, {"tag": "clouds", "weight": 1}, {"tag": "sunlight", "weight": 1}, {"tag": "flower", "weight": 1}, {"tag": "grass", "weight": 1}],
+        "density": "compact", "neg": "full", "nsfw": false
+      }
+    },
+    {
+      "name": "uncensored_nsfw_off",
+      "req": {
+        "chars": [],
+        "tags": [{"tag": "uncensored", "weight": 1}, {"tag": "nude", "weight": 1}, {"tag": "black_hair", "weight": 0.1}],
+        "density": "normal", "neg": "full", "nsfw": false
+      }
+    },
+    {
+      "name": "uncensored_nsfw_on",
+      "req": {
+        "chars": [],
+        "tags": [{"tag": "uncensored", "weight": 1}, {"tag": "nude", "weight": 1}, {"tag": "monochrome", "weight": 1}],
+        "density": "normal", "neg": "full", "nsfw": true
+      }
+    },
+    {
+      "name": "app_phrase_parse",
+      "req": {
+        "chars": [{"name": "测试角色", "zh": "测试角色", "en": "", "app": {"hair": "银色中长发", "eyes": "紫色眼睛", "outfit": "黑色紧身连衣裙", "body": "高挑", "chest": "巨乳"}, "tags": []}],
+        "tags": [{"tag": "black_hair", "weight": 1}],
+        "density": "normal", "neg": "off", "nsfw": false
+      }
+    },
+    {
+      "name": "weights",
+      "req": {
+        "chars": [{"name": "博丽灵梦", "zh": "博丽灵梦", "en": "hakurei_reimu", "tags": [{"tag": "smile", "weight": 1.35}, {"tag": "standing", "weight": 0.8}, {"tag": "red_eyes", "weight": 2}]}],
+        "tags": [{"tag": "long_hair", "weight": 0.95}, {"tag": "cherry_blossoms", "weight": 1.04}],
+        "density": "normal", "neg": "full", "nsfw": false
+      }
+    }
+  ],
+  "parse": [
+    "1个角色 博丽灵梦\n博丽灵梦：红白巫女服，黑色长发，红色眼睛，站在神社前微笑\n场景：神社，午后阳光",
+    "2个角色 博丽灵梦 雾雨魔理沙\n博丽灵梦：红白巫女服，长发\n雾雨魔理沙：黑色魔女帽，金发",
+    "博丽灵梦：红白巫女服，站在神社前微笑。雾雨魔理沙：黑色魔女装，骑着扫帚",
+    "场景：卧室，粉发少女，微笑，海边",
+    "两个角色角色a角色b\n角色a：蓝色长双马尾，穿水手服\n角色b：灰色短发，红色眼睛",
+    "1个女孩，粉色头发，微笑，海边",
+    "博丽灵梦和雾雨魔理沙一起在魔法森林里喝茶，博丽灵梦穿着红白巫女服，雾雨魔理沙戴着魔女帽。场景是森林，阳光。",
+    "银发 紫眼 女仆装 站在窗边",
+    "2个角色 十六夜咲夜 蕾米莉亚·斯卡雷特\n十六夜咲夜：女仆装，端着茶杯"
+  ],
+  "guard": [
+    "博丽灵梦：发色咖啡色，穿黑色连衣裙，笑得很开心",
+    "雾雨魔理沙：戴着魔女帽，站在魔法森林里",
+    "普通文本没有角色名"
+  ],
+  "sanitize": [
+    "博丽灵梦：红白巫女服，微笑，小穴流出爱液。场景：神社，午后阳光。",
+    "她穿着内衣，长筒袜，走光。然后说逼真得像画。",
+    "pussy and nipples visible, cum on face. 她微笑着站在海边。"
+  ]
+}

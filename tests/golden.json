@@ -1,0 +1,787 @@
+{
+ "generate": {
+  "single_char_full": {
+   "moss": "一个女孩：博丽灵梦。樱花，动漫风格，柔和光线，高细节。\n\n博丽灵梦：黑色长发，红色大蝴蝶结，红白巫女服，白色围裙，娇小，标准、红眼、长发。\n\n场景：樱花。",
+   "neg_moss": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "neg_zh": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "wai": "masterpiece, best quality, amazing quality, (hakurei_reimu), (red_eyes:1.2), big_ribbon, white_apron, miko, petite, red_bow, long_hair, (cherry_blossoms:1.3)",
+   "neg": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "pony": "score_9, score_8_up, score_7_up, source_anime, rating_explicit, (hakurei_reimu), (red_eyes:1.2), big_ribbon, white_apron, miko, petite, red_bow, long_hair, (cherry_blossoms:1.3)",
+   "neg_pony": "score_4, score_5, score_6, worst quality, low quality, lowres, bad anatomy, bad hands, missing fingers, extra digits, watermark, signature, text, username, artist name, jpeg artifacts, ugly, blurry, deformed, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "krea": "A detailed anime illustration of hakurei reimu. Character details: hakurei reimu, red eyes, big ribbon, white apron, miko, petite, red bow. Scene: long hair, cherry blossoms. Soft lighting, clean lineart, high detail, full body composition.",
+   "neg_krea": "",
+   "anima": "masterpiece, best quality, very aesthetic, absurdres, (hakurei_reimu), (red_eyes:1.2), big_ribbon, white_apron, miko, petite, red_bow, long_hair, (cherry_blossoms:1.3)",
+   "neg_anima": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "negLevel": "full",
+   "note": "本地生成"
+  },
+  "single_char_simple_nsfw": {
+   "moss": "一个女孩：博丽灵梦。卧室，动漫风格，柔和光线，高细节。\n\n博丽灵梦：红白巫女服，微笑，黑色长发，红色大蝴蝶结，红色眼睛，娇小，标准、蝴蝶结、花束。\n\n场景：卧室。",
+   "neg_moss": "最差画质，低画质，错误的人体结构，畸形的手，多余的手指，水印，文字",
+   "neg_zh": "最差画质，低画质，错误的人体结构，畸形的手，多余的手指，水印，文字",
+   "wai": "masterpiece, best quality, amazing quality, (hakurei_reimu), bow, big_ribbon, white_apron, miko, long_hair, petite, black_hair, red_eyes, red_bow, bedroom, (bouquet:0.8)",
+   "neg": "worst quality, low quality, bad anatomy, bad hands, extra fingers, watermark, text, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "pony": "score_9, score_8_up, score_7_up, source_anime, rating_explicit, (hakurei_reimu), bow, big_ribbon, white_apron, miko, long_hair, petite, black_hair, red_eyes, red_bow, bedroom, (bouquet:0.8)",
+   "neg_pony": "score_4, score_5, score_6, worst quality, low quality, bad anatomy, bad hands, extra digits, watermark, text, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "krea": "A detailed anime illustration of hakurei reimu. Character details: hakurei reimu, bow, big ribbon, white apron, miko, long hair, petite, black hair, red eyes, red bow. Scene: bedroom, bouquet. Soft lighting, clean lineart, high detail, full body composition.",
+   "neg_krea": "",
+   "anima": "masterpiece, best quality, very aesthetic, absurdres, (hakurei_reimu), bow, big_ribbon, white_apron, miko, long_hair, petite, black_hair, red_eyes, red_bow, bedroom, (bouquet:0.8)",
+   "neg_anima": "worst quality, low quality, bad anatomy, bad hands, extra fingers, watermark, text, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "negLevel": "simple",
+   "note": "本地生成"
+  },
+  "global_only": {
+   "moss": "女孩。卧室，动漫风格，柔和光线，高细节。\n\n女孩：黑发；穿着衬衫；身上带着花束；正在站立。\n\n场景：卧室。",
+   "neg_moss": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "neg_zh": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "wai": "masterpiece, best quality, amazing quality, black_hair, shirt, (standing:1.1), bedroom, bouquet",
+   "neg": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "pony": "score_9, score_8_up, score_7_up, source_anime, rating_explicit, black_hair, shirt, (standing:1.1), bedroom, bouquet",
+   "neg_pony": "score_4, score_5, score_6, worst quality, low quality, lowres, bad anatomy, bad hands, missing fingers, extra digits, watermark, signature, text, username, artist name, jpeg artifacts, ugly, blurry, deformed, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "krea": "A detailed anime illustration. Scene: black hair, shirt, standing, bedroom, bouquet. Soft lighting, clean lineart, high detail, full body composition.",
+   "neg_krea": "",
+   "anima": "masterpiece, best quality, very aesthetic, absurdres, black_hair, shirt, (standing:1.1), bedroom, bouquet",
+   "neg_anima": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "negLevel": "full",
+   "note": "本地生成"
+  },
+  "two_chars_app_autofill": {
+   "moss": "两个女孩：博丽灵梦、雾雨魔理沙。动漫风格，柔和光线，高细节。\n\n博丽灵梦：黑色长发，红色大蝴蝶结，红色眼睛，红白巫女服，白色围裙，娇小，标准；黑发。\n\n雾雨魔理沙：金色长发，侧边麻花辫，金色眼睛，黑白女巫服，黑色尖顶帽，娇小，贫乳；黑发。",
+   "neg_moss": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "neg_zh": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "wai": "masterpiece, best quality, amazing quality, (2girls:1.45), (hakurei_reimu), big_ribbon, white_apron, miko, petite, red_eyes, red_bow, (kirisame_marisa), golden_eyes, flat_chest, black_and_white, witch, black_hair",
+   "neg": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex",
+   "pony": "score_9, score_8_up, score_7_up, source_anime, rating_explicit, (2girls:1.45), (hakurei_reimu), big_ribbon, white_apron, miko, petite, red_eyes, red_bow, (kirisame_marisa), golden_eyes, flat_chest, black_and_white, witch, black_hair",
+   "neg_pony": "score_4, score_5, score_6, worst quality, low quality, lowres, bad anatomy, bad hands, missing fingers, extra digits, watermark, signature, text, username, artist name, jpeg artifacts, ugly, blurry, deformed, nude, naked, topless, nipples, areola, pussy, sex",
+   "krea": "A detailed anime illustration of hakurei reimu and kirisame marisa. Character details: hakurei reimu, big ribbon, white apron, miko, petite, red eyes, red bow; kirisame marisa, golden eyes, petite, flat chest, black and white, witch. Scene: black hair. Soft lighting, clean lineart, high detail, full body composition.",
+   "neg_krea": "",
+   "anima": "masterpiece, best quality, very aesthetic, absurdres, (2girls:1.45), (hakurei_reimu), big_ribbon, white_apron, miko, petite, red_eyes, red_bow, (kirisame_marisa), golden_eyes, flat_chest, black_and_white, witch, black_hair",
+   "neg_anima": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex",
+   "negLevel": "full",
+   "note": "本地生成"
+  },
+  "three_chars_desc": {
+   "moss": "三个女孩：博丽灵梦、雾雨魔理沙、十六夜咲夜。图书馆，动漫风格，柔和光线，高细节。\n\n博丽灵梦：红白巫女服，站在神社前，黑色长发，红色大蝴蝶结，红色眼睛，娇小，标准、微笑。\n\n雾雨魔理沙：黑色魔女帽，骑着扫帚，金色长发，侧边麻花辫，金色眼睛，黑白女巫服，黑色尖顶帽，娇小，贫乳。\n\n十六夜咲夜：女仆装，端着茶杯，银灰色长发，双麻花辫，蓝色眼睛，蓝白女仆装，女仆头饰，标准，标准、拿杯子。\n\n场景：图书馆。",
+   "neg_moss": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "neg_zh": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "wai": "masterpiece, best quality, amazing quality, (3girls:1.45), (hakurei_reimu), smile, big_ribbon, white_apron, miko, long_hair, petite, black_hair, red_eyes, red_bow, (kirisame_marisa), golden_eyes, braid, flat_chest, black_and_white, witch, blonde_hair, blond_hair, (izayoi_sakuya), holding_cup, twin_braids, maid_headband, maid, grey_hair, blue_eyes, silver_hair, library",
+   "neg": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex",
+   "pony": "score_9, score_8_up, score_7_up, source_anime, rating_explicit, (3girls:1.45), (hakurei_reimu), smile, big_ribbon, white_apron, miko, long_hair, petite, black_hair, red_eyes, red_bow, (kirisame_marisa), golden_eyes, braid, flat_chest, black_and_white, witch, blonde_hair, blond_hair, (izayoi_sakuya), holding_cup, twin_braids, maid_headband, maid, grey_hair, blue_eyes, silver_hair, library",
+   "neg_pony": "score_4, score_5, score_6, worst quality, low quality, lowres, bad anatomy, bad hands, missing fingers, extra digits, watermark, signature, text, username, artist name, jpeg artifacts, ugly, blurry, deformed, nude, naked, topless, nipples, areola, pussy, sex",
+   "krea": "A detailed anime illustration of hakurei reimu, kirisame marisa and izayoi sakuya. Character details: hakurei reimu, smile, big ribbon, white apron, miko, long hair, petite, black hair, red eyes, red bow; kirisame marisa, golden eyes, braid, long hair, petite, flat chest, black and white, witch, blonde hair, blond hair; izayoi sakuya, holding cup, twin braids, maid headband, maid, long hair, grey hair, blue eyes, silver hair. Scene: library. Soft lighting, clean lineart, high detail, full body composition.",
+   "neg_krea": "",
+   "anima": "masterpiece, best quality, very aesthetic, absurdres, (3girls:1.45), (hakurei_reimu), smile, big_ribbon, white_apron, miko, long_hair, petite, black_hair, red_eyes, red_bow, (kirisame_marisa), golden_eyes, braid, flat_chest, black_and_white, witch, blonde_hair, blond_hair, (izayoi_sakuya), holding_cup, twin_braids, maid_headband, maid, grey_hair, blue_eyes, silver_hair, library",
+   "neg_anima": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex",
+   "negLevel": "full",
+   "note": "本地生成"
+  },
+  "chibi_compact": {
+   "moss": "一个女孩：博丽灵梦。樱花，蓝天，阳光，动漫风格，柔和光线，高细节。\n\n博丽灵梦：娇小，标准、微笑、站立、红眼、长发、蝴蝶结、神社、sleeves、红色短裙、白色鞋子、发饰、花朵。\n\n场景：樱花、蓝天、阳光、草。",
+   "neg_moss": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "neg_zh": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "wai": "masterpiece, best quality, amazing quality, (hakurei_reimu), smile, standing, red_eyes, long_hair, bow, shrine, sleeves, red_skirt, chibi, cherry_blossoms, blue_sky, clouds, sunlight, flower, solo",
+   "neg": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "pony": "score_9, score_8_up, score_7_up, source_anime, rating_explicit, (hakurei_reimu), smile, standing, red_eyes, long_hair, bow, shrine, sleeves, red_skirt, chibi, cherry_blossoms, blue_sky, clouds, sunlight, flower, solo",
+   "neg_pony": "score_4, score_5, score_6, worst quality, low quality, lowres, bad anatomy, bad hands, missing fingers, extra digits, watermark, signature, text, username, artist name, jpeg artifacts, ugly, blurry, deformed, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "krea": "A detailed anime illustration of hakurei reimu. Character details: hakurei reimu, smile, standing, red eyes, long hair, bow, shrine, sleeves, red skirt, white footwear, hair ornament, petite. Scene: chibi, cherry blossoms, blue sky, clouds, sunlight, flower, grass. Soft lighting, clean lineart, high detail, full body composition.",
+   "neg_krea": "",
+   "anima": "masterpiece, best quality, very aesthetic, absurdres, (hakurei_reimu), smile, standing, red_eyes, long_hair, bow, shrine, sleeves, red_skirt, chibi, cherry_blossoms, blue_sky, clouds, sunlight, flower",
+   "neg_anima": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "negLevel": "full",
+   "note": "本地生成"
+  },
+  "uncensored_nsfw_off": {
+   "moss": "女孩。动漫风格，柔和光线，高细节。\n\n女孩：黑发。",
+   "neg_moss": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "neg_zh": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "wai": "masterpiece, best quality, amazing quality, (black_hair:0.1)",
+   "neg": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "pony": "score_9, score_8_up, score_7_up, source_anime, rating_explicit, (black_hair:0.1)",
+   "neg_pony": "score_4, score_5, score_6, worst quality, low quality, lowres, bad anatomy, bad hands, missing fingers, extra digits, watermark, signature, text, username, artist name, jpeg artifacts, ugly, blurry, deformed, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "krea": "A detailed anime illustration. Scene: black hair. Soft lighting, clean lineart, high detail, full body composition.",
+   "neg_krea": "",
+   "anima": "masterpiece, best quality, very aesthetic, absurdres, (black_hair:0.1)",
+   "neg_anima": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "negLevel": "full",
+   "note": "本地生成"
+  },
+  "uncensored_nsfw_on": {
+   "moss": "女孩。动漫风格，柔和光线，高细节。\n\n女孩：无码、裸体。",
+   "neg_moss": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框",
+   "neg_zh": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框",
+   "wai": "masterpiece, best quality, amazing quality, uncensored, nude, monochrome",
+   "neg": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "pony": "score_9, score_8_up, score_7_up, source_anime, rating_explicit, uncensored, nude, monochrome",
+   "neg_pony": "score_4, score_5, score_6, worst quality, low quality, lowres, bad anatomy, bad hands, missing fingers, extra digits, watermark, signature, text, username, artist name, jpeg artifacts, ugly, blurry, deformed, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "krea": "A detailed anime illustration. Scene: uncensored, nude, monochrome. Soft lighting, clean lineart, high detail, full body composition.",
+   "neg_krea": "",
+   "anima": "masterpiece, best quality, very aesthetic, absurdres, uncensored, nude, monochrome",
+   "neg_anima": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "negLevel": "full",
+   "note": "本地生成"
+  },
+  "app_phrase_parse": {
+   "moss": "一个女孩：测试角色。动漫风格，柔和光线，高细节。\n\n测试角色：银色中长发，紫色眼睛，黑色紧身连衣裙，高挑，巨乳；黑发。",
+   "neg_moss": "",
+   "neg_zh": "",
+   "wai": "masterpiece, best quality, amazing quality, (测试角色), tight_dress, tall, huge_breasts, purple_eyes, black_dress, black_hair",
+   "neg": "",
+   "pony": "score_9, score_8_up, score_7_up, source_anime, rating_explicit, (测试角色), tight_dress, tall, huge_breasts, purple_eyes, black_dress, black_hair",
+   "neg_pony": "",
+   "krea": "A detailed anime illustration of 测试角色. Character details: 测试角色, tight dress, tall, huge breasts, purple eyes, black dress. Scene: black hair. Soft lighting, clean lineart, high detail, full body composition.",
+   "neg_krea": "",
+   "anima": "masterpiece, best quality, very aesthetic, absurdres, (测试角色), tight_dress, tall, huge_breasts, purple_eyes, black_dress, black_hair",
+   "neg_anima": "",
+   "negLevel": "off",
+   "note": "本地生成"
+  },
+  "weights": {
+   "moss": "一个女孩：博丽灵梦。樱花，动漫风格，柔和光线，高细节。\n\n博丽灵梦：黑色长发，红色大蝴蝶结，红白巫女服，白色围裙，娇小，标准、微笑、站立、红眼、长发。\n\n场景：樱花。",
+   "neg_moss": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "neg_zh": "最差画质，低画质，普通画质，低分辨率，压缩噪点，模糊，错误的人体结构，畸形的手，多余的手指，缺失的手指，融合的手指，多出的肢体，缺失的肢体，长脖子，水印，签名，用户名，画师名，文字，标志，被裁切，出框，边框，马赛克，打码，遮挡",
+   "wai": "masterpiece, best quality, amazing quality, (hakurei_reimu), (smile:1.4), (standing:0.8), (red_eyes:2.0), big_ribbon, white_apron, miko, petite, red_bow, (long_hair:0.9), (cherry_blossoms:1.0)",
+   "neg": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "pony": "score_9, score_8_up, score_7_up, source_anime, rating_explicit, (hakurei_reimu), (smile:1.4), (standing:0.8), (red_eyes:2.0), big_ribbon, white_apron, miko, petite, red_bow, (long_hair:0.9), (cherry_blossoms:1.0)",
+   "neg_pony": "score_4, score_5, score_6, worst quality, low quality, lowres, bad anatomy, bad hands, missing fingers, extra digits, watermark, signature, text, username, artist name, jpeg artifacts, ugly, blurry, deformed, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "krea": "A detailed anime illustration of hakurei reimu. Character details: hakurei reimu, smile, standing, red eyes, big ribbon, white apron, miko, petite, red bow. Scene: long hair, cherry blossoms. Soft lighting, clean lineart, high detail, full body composition.",
+   "neg_krea": "",
+   "anima": "masterpiece, best quality, very aesthetic, absurdres, (hakurei_reimu), (smile:1.4), (standing:0.8), (red_eyes:2.0), big_ribbon, white_apron, miko, petite, red_bow, (long_hair:0.9), (cherry_blossoms:1.0)",
+   "neg_anima": "extra hands, multiple hands, mutated hands, malformed hands, deformed hands, worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, bad hands, missing fingers, extra fingers, extra digits, fewer digits, fused fingers, deformed, disfigured, malformed limbs, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, censored, mosaic censoring, bar censor, nude, naked, topless, nipples, areola, pussy, sex, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views, 2girls, multiple_girls, split_screen, character_sheet, duplicate, multiple views",
+   "negLevel": "full",
+   "note": "本地生成"
+  }
+ },
+ "parse": {
+  "0": {
+   "chars": [
+    {
+     "zh": "博丽灵梦",
+     "name": "博丽灵梦",
+     "tag": "博丽灵梦",
+     "features": [
+      "巫女服",
+      "长发",
+      "微笑",
+      "神社",
+      "娇小",
+      "红眼"
+     ],
+     "features_en": [
+      "miko",
+      "long_hair",
+      "smile",
+      "shrine",
+      "petite",
+      "red_eyes"
+     ],
+     "desc": "娇小，标准，红白巫女服，黑色长发，红色眼睛，站在神社前微笑",
+     "app": {
+      "hair": "黑色长发，红色大蝴蝶结",
+      "eyes": "红色眼睛",
+      "outfit": "红白巫女服，白色围裙",
+      "body": "娇小",
+      "chest": "标准"
+     }
+    }
+   ],
+   "tags": [
+    {
+     "zh": "午后阳光",
+     "en": "afternoon_sunlight"
+    },
+    {
+     "zh": "神社",
+     "en": "shrine"
+    }
+   ],
+   "expanded": ""
+  },
+  "1": {
+   "chars": [
+    {
+     "zh": "博丽灵梦",
+     "name": "博丽灵梦",
+     "tag": "博丽灵梦",
+     "features": [
+      "巫女服",
+      "长发",
+      "娇小",
+      "红眼"
+     ],
+     "features_en": [
+      "miko",
+      "long_hair",
+      "petite",
+      "red_eyes"
+     ],
+     "desc": "红色眼睛，娇小，标准，红白巫女服，长发",
+     "app": {
+      "hair": "黑色长发，红色大蝴蝶结",
+      "eyes": "红色眼睛",
+      "outfit": "红白巫女服，白色围裙",
+      "body": "娇小",
+      "chest": "标准"
+     }
+    },
+    {
+     "zh": "雾雨魔理沙",
+     "name": "雾雨魔理沙",
+     "tag": "雾雨魔理沙",
+     "features": [
+      "金发",
+      "魔女",
+      "金色眼睛",
+      "娇小",
+      "贫乳",
+      "黑白",
+      "女巫"
+     ],
+     "features_en": [
+      "blonde_hair",
+      "homu",
+      "golden_eyes",
+      "petite",
+      "flat_chest",
+      "black_and_white",
+      "witch"
+     ],
+     "desc": "金色眼睛，黑白女巫服，黑色尖顶帽，娇小，贫乳，黑色魔女帽，金发",
+     "app": {
+      "hair": "金色长发，侧边麻花辫",
+      "eyes": "金色眼睛",
+      "outfit": "黑白女巫服，黑色尖顶帽",
+      "body": "娇小",
+      "chest": "贫乳"
+     }
+    }
+   ],
+   "tags": [
+    {
+     "zh": "巫女服",
+     "en": "miko"
+    },
+    {
+     "zh": "金发",
+     "en": "blonde_hair"
+    },
+    {
+     "zh": "长发",
+     "en": "long_hair"
+    },
+    {
+     "zh": "魔女",
+     "en": "homu"
+    }
+   ],
+   "expanded": ""
+  },
+  "2": {
+   "chars": [
+    {
+     "zh": "博丽灵梦",
+     "name": "博丽灵梦",
+     "tag": "博丽灵梦",
+     "features": [
+      "巫女服",
+      "微笑",
+      "扫帚",
+      "神社",
+      "魔女",
+      "长发",
+      "娇小",
+      "黑发",
+      "红眼"
+     ],
+     "features_en": [
+      "miko",
+      "smile",
+      "broom",
+      "shrine",
+      "homu",
+      "long_hair",
+      "petite",
+      "black_hair",
+      "red_eyes"
+     ],
+     "desc": "黑色长发，红色大蝴蝶结，红色眼睛，娇小，标准，红白巫女服，站在神社前微笑。雾雨魔理沙：黑色魔女装，骑着扫帚",
+     "app": {
+      "hair": "黑色长发，红色大蝴蝶结",
+      "eyes": "红色眼睛",
+      "outfit": "红白巫女服，白色围裙",
+      "body": "娇小",
+      "chest": "标准"
+     }
+    }
+   ],
+   "tags": [
+    {
+     "zh": "巫女服",
+     "en": "miko"
+    },
+    {
+     "zh": "微笑",
+     "en": "smile"
+    },
+    {
+     "zh": "扫帚",
+     "en": "broom"
+    },
+    {
+     "zh": "神社",
+     "en": "shrine"
+    },
+    {
+     "zh": "魔女",
+     "en": "homu"
+    }
+   ],
+   "expanded": ""
+  },
+  "3": {
+   "chars": [],
+   "tags": [
+    {
+     "zh": "粉发",
+     "en": "pink_hair"
+    },
+    {
+     "zh": "微笑",
+     "en": "smile"
+    },
+    {
+     "zh": "卧室",
+     "en": "bedroom"
+    },
+    {
+     "zh": "海边",
+     "en": "seaside"
+    }
+   ],
+   "expanded": ""
+  },
+  "4": {
+   "chars": [
+    {
+     "zh": "角色a",
+     "name": "角色a",
+     "tag": "角色a",
+     "features": [
+      "双马尾",
+      "水手服"
+     ],
+     "features_en": [
+      "twintails",
+      "serafuku"
+     ],
+     "desc": "蓝色长双马尾，穿水手服",
+     "app": null
+    },
+    {
+     "zh": "角色b",
+     "name": "角色b",
+     "tag": "角色b",
+     "features": [
+      "短发"
+     ],
+     "features_en": [
+      "short_hair"
+     ],
+     "desc": "灰色短发，红色眼睛",
+     "app": null
+    }
+   ],
+   "tags": [
+    {
+     "zh": "双马尾",
+     "en": "twintails"
+    },
+    {
+     "zh": "水手服",
+     "en": "serafuku"
+    },
+    {
+     "zh": "短发",
+     "en": "short_hair"
+    }
+   ],
+   "expanded": ""
+  },
+  "5": {
+   "chars": [
+    {
+     "zh": "粉色头发",
+     "name": "粉色头发",
+     "tag": "粉色头发",
+     "features": [],
+     "features_en": [],
+     "desc": "",
+     "app": null
+    }
+   ],
+   "tags": [
+    {
+     "zh": "微笑",
+     "en": "smile"
+    },
+    {
+     "zh": "海边",
+     "en": "seaside"
+    }
+   ],
+   "expanded": ""
+  },
+  "6": {
+   "chars": [
+    {
+     "zh": "雾雨魔理沙",
+     "name": "雾雨魔理沙",
+     "tag": "雾雨魔理沙",
+     "features": [
+      "魔法森林",
+      "巫女服",
+      "喝茶",
+      "魔女",
+      "金色眼睛",
+      "麻花辫",
+      "长发",
+      "娇小",
+      "贫乳",
+      "黑白",
+      "女巫",
+      "金发",
+      "blond_hair"
+     ],
+     "features_en": [
+      "magical_forest",
+      "miko",
+      "drinking_tea_daily",
+      "homu",
+      "golden_eyes",
+      "braid",
+      "long_hair",
+      "petite",
+      "flat_chest",
+      "black_and_white",
+      "witch",
+      "blonde_hair",
+      "blond_hair"
+     ],
+     "desc": "金色长发，侧边麻花辫，金色眼睛，娇小，贫乳，博丽灵梦和雾雨魔理沙一起在魔法森林里喝茶，博丽灵梦穿着红白巫女服，雾雨魔理沙戴着魔女帽",
+     "app": {
+      "hair": "金色长发，侧边麻花辫",
+      "eyes": "金色眼睛",
+      "outfit": "黑白女巫服，黑色尖顶帽",
+      "body": "娇小",
+      "chest": "贫乳"
+     }
+    },
+    {
+     "zh": "博丽灵梦",
+     "name": "博丽灵梦",
+     "tag": "博丽灵梦",
+     "features": [
+      "魔法森林",
+      "巫女服",
+      "喝茶",
+      "魔女",
+      "长发",
+      "娇小",
+      "黑发",
+      "红眼"
+     ],
+     "features_en": [
+      "magical_forest",
+      "miko",
+      "drinking_tea_daily",
+      "homu",
+      "long_hair",
+      "petite",
+      "black_hair",
+      "red_eyes"
+     ],
+     "desc": "黑色长发，红色大蝴蝶结，红色眼睛，娇小，标准，博丽灵梦和雾雨魔理沙一起在魔法森林里喝茶，博丽灵梦穿着红白巫女服，雾雨魔理沙戴着魔女帽",
+     "app": {
+      "hair": "黑色长发，红色大蝴蝶结",
+      "eyes": "红色眼睛",
+      "outfit": "红白巫女服，白色围裙",
+      "body": "娇小",
+      "chest": "标准"
+     }
+    },
+    {
+     "zh": "魔理沙",
+     "name": "魔理沙",
+     "tag": "魔理沙",
+     "features": [
+      "魔法森林",
+      "巫女服",
+      "喝茶",
+      "魔女",
+      "红眼"
+     ],
+     "features_en": [
+      "magical_forest",
+      "miko",
+      "drinking_tea_daily",
+      "homu",
+      "red_eyes"
+     ],
+     "desc": "红色眼睛，博丽灵梦和雾雨魔理沙一起在魔法森林里喝茶，博丽灵梦穿着红白巫女服，雾雨魔理沙戴着魔女帽",
+     "app": {
+      "hair": "",
+      "eyes": "红色眼睛",
+      "outfit": "",
+      "body": "",
+      "chest": ""
+     }
+    },
+    {
+     "zh": "里",
+     "name": "里",
+     "tag": "里",
+     "features": [
+      "魔法森林",
+      "巫女服",
+      "喝茶",
+      "魔女",
+      "短发",
+      "高挑",
+      "黑发",
+      "蓝眼"
+     ],
+     "features_en": [
+      "magical_forest",
+      "miko",
+      "drinking_tea_daily",
+      "homu",
+      "short_hair",
+      "tall",
+      "black_hair",
+      "blue_eyes"
+     ],
+     "desc": "黑色短发，蓝色眼睛，高挑，平胸，博丽灵梦和雾雨魔理沙一起在魔法森林里喝茶，博丽灵梦穿着红白巫女服，雾雨魔理沙戴着魔女帽",
+     "app": {
+      "hair": "黑色短发",
+      "eyes": "蓝色眼睛",
+      "outfit": "黑色西装",
+      "body": "高挑",
+      "chest": "平胸"
+     }
+    },
+    {
+     "zh": "光",
+     "name": "光",
+     "tag": "光",
+     "features": [
+      "森林",
+      "阳光",
+      "蓝眼"
+     ],
+     "features_en": [
+      "forest",
+      "sunlight",
+      "blue_eyes"
+     ],
+     "desc": "蓝色眼睛，场景是森林，阳光",
+     "app": {
+      "hair": "",
+      "eyes": "蓝色眼睛",
+      "outfit": "",
+      "body": "",
+      "chest": ""
+     }
+    },
+    {
+     "zh": "红",
+     "name": "红",
+     "tag": "红",
+     "features": [
+      "魔法森林",
+      "巫女服",
+      "喝茶",
+      "魔女"
+     ],
+     "features_en": [
+      "magical_forest",
+      "miko",
+      "drinking_tea_daily",
+      "homu"
+     ],
+     "desc": "博丽灵梦和雾雨魔理沙一起在魔法森林里喝茶，博丽灵梦穿着红白巫女服，雾雨魔理沙戴着魔女帽",
+     "app": {
+      "hair": "",
+      "eyes": "",
+      "outfit": "",
+      "body": "",
+      "chest": ""
+     }
+    }
+   ],
+   "tags": [
+    {
+     "zh": "魔法森林",
+     "en": "magical_forest"
+    },
+    {
+     "zh": "巫女服",
+     "en": "miko"
+    },
+    {
+     "zh": "阳光",
+     "en": "sunlight"
+    },
+    {
+     "zh": "喝茶",
+     "en": "drinking_tea_daily"
+    },
+    {
+     "zh": "魔女",
+     "en": "homu"
+    }
+   ],
+   "expanded": ""
+  },
+  "7": {
+   "chars": [
+    {
+     "zh": "银",
+     "name": "银",
+     "tag": "银",
+     "features": [
+      "女仆装",
+      "银发",
+      "紫眼"
+     ],
+     "features_en": [
+      "maid",
+      "silver_hair",
+      "purple_eyes"
+     ],
+     "desc": "银发 紫眼 女仆装 站在窗边",
+     "app": {
+      "hair": "",
+      "eyes": "",
+      "outfit": "",
+      "body": "",
+      "chest": ""
+     }
+    }
+   ],
+   "tags": [
+    {
+     "zh": "女仆装",
+     "en": "maid"
+    },
+    {
+     "zh": "银发",
+     "en": "silver_hair"
+    },
+    {
+     "zh": "紫眼",
+     "en": "purple_eyes"
+    }
+   ],
+   "expanded": ""
+  },
+  "8": {
+   "chars": [
+    {
+     "zh": "十六夜咲夜",
+     "name": "十六夜咲夜",
+     "tag": "十六夜咲夜",
+     "features": [
+      "女仆装",
+      "茶杯",
+      "双麻花辫",
+      "女仆头饰",
+      "长发",
+      "灰发",
+      "蓝眼",
+      "银发"
+     ],
+     "features_en": [
+      "maid",
+      "teacup",
+      "twin_braids",
+      "maid_headband",
+      "long_hair",
+      "grey_hair",
+      "blue_eyes",
+      "silver_hair"
+     ],
+     "desc": "银灰色长发，双麻花辫，蓝色眼睛，标准，标准，女仆装，端着茶杯",
+     "app": {
+      "hair": "银灰色长发，双麻花辫",
+      "eyes": "蓝色眼睛",
+      "outfit": "蓝白女仆装，女仆头饰",
+      "body": "标准",
+      "chest": "标准"
+     }
+    },
+    {
+     "zh": "蕾米莉亚·斯卡雷特",
+     "name": "蕾米莉亚·斯卡雷特",
+     "tag": "蕾米莉亚·斯卡雷特",
+     "features": [
+      "女仆装",
+      "茶杯",
+      "双麻花辫",
+      "长发",
+      "娇小",
+      "贫乳",
+      "蓝发",
+      "红眼"
+     ],
+     "features_en": [
+      "maid",
+      "teacup",
+      "twin_braids",
+      "long_hair",
+      "petite",
+      "flat_chest",
+      "blue_hair",
+      "red_eyes"
+     ],
+     "desc": "淡蓝色长发，双麻花辫，红色眼睛，娇小，贫乳，女仆装，端着茶杯",
+     "app": {
+      "hair": "淡蓝色长发，双麻花辫",
+      "eyes": "红色眼睛",
+      "outfit": "粉色洋装，白色洋帽",
+      "body": "娇小",
+      "chest": "贫乳"
+     }
+    }
+   ],
+   "tags": [
+    {
+     "zh": "女仆装",
+     "en": "maid"
+    },
+    {
+     "zh": "茶杯",
+     "en": "teacup"
+    }
+   ],
+   "expanded": ""
+  }
+ },
+ "guard": {
+  "0": "【外观锁定，不得更改或互换】博丽灵梦=咖啡色（用户已写，禁止改/红色眼睛/黑色连衣裙（用户已写，禁止改\n",
+  "1": "【外观锁定，不得更改或互换】雾雨魔理沙=金色长发，侧边麻花辫/金色眼睛/黑白女巫服，黑色尖顶帽\n",
+  "2": ""
+ },
+ "sanitize": {
+  "0": {
+   "text": "场景：神社，午后阳光。",
+   "hits": 2
+  },
+  "1": {
+   "text": "她穿着内衣，长筒袜，走光。然后说逼真得像画。",
+   "hits": 0
+  },
+  "2": {
+   "text": "body and chest visible, water on face. 她微笑着站在海边。",
+   "hits": 0
+  }
+ }
+}

@@ -1,0 +1,302 @@
+[
+ {
+  "name": "动漫风格",
+  "desc": "标准二次元插画",
+  "tag": "anime style",
+  "img": "anime_style.webp"
+ },
+ {
+  "name": "官方画风",
+  "desc": "官图质感、干净线稿",
+  "tag": "official art",
+  "img": "official_art.webp"
+ },
+ {
+  "name": "插画",
+  "desc": "一般插画风格",
+  "tag": "illustration",
+  "img": "illustration.webp"
+ },
+ {
+  "name": "线稿/速写",
+  "desc": "铅笔或钢笔线稿",
+  "tag": "sketch",
+  "img": "sketch.webp"
+ },
+ {
+  "name": "干净线稿",
+  "desc": "只有线条，无上色",
+  "tag": "lineart",
+  "img": "lineart.webp"
+ },
+ {
+  "name": "黑白/单色",
+  "desc": "单色绘制",
+  "tag": "monochrome",
+  "img": "monochrome.webp"
+ },
+ {
+  "name": "灰度",
+  "desc": "灰阶明暗层次",
+  "tag": "greyscale",
+  "img": "greyscale.webp"
+ },
+ {
+  "name": "水彩",
+  "desc": "水彩晕染质感",
+  "tag": "watercolor (medium)",
+  "img": "watercolor_medium.webp"
+ },
+ {
+  "name": "油画",
+  "desc": "厚涂油彩",
+  "tag": "oil painting",
+  "img": "oil_painting.webp"
+ },
+ {
+  "name": "厚涂",
+  "desc": "笔触厚重的油画感",
+  "tag": "impasto",
+  "img": "impasto.webp"
+ },
+ {
+  "name": "粉彩色",
+  "desc": "柔和低饱和粉彩",
+  "tag": "pastel colors",
+  "img": "pastel_colors.webp"
+ },
+ {
+  "name": "平涂",
+  "desc": "色块平涂、无渐变",
+  "tag": "flat color",
+  "img": "flat_color.webp"
+ },
+ {
+  "name": "赛璐璐",
+  "desc": "动画式硬边阴影",
+  "tag": "cel shading",
+  "img": "cel_shading.webp"
+ },
+ {
+  "name": "像素风",
+  "desc": "低分辨率像素画",
+  "tag": "pixel art",
+  "img": "pixel_art.webp"
+ },
+ {
+  "name": "3D 渲染",
+  "desc": "三维渲染质感",
+  "tag": "3d",
+  "img": "3d.webp"
+ },
+ {
+  "name": "写实",
+  "desc": "接近照片的写实风",
+  "tag": "realistic",
+  "img": "realistic.webp"
+ },
+ {
+  "name": "摄影",
+  "desc": "照片质感",
+  "tag": "photo (medium)",
+  "img": "photo_medium.webp"
+ },
+ {
+  "name": "Q版",
+  "desc": "二头身可爱比例",
+  "tag": "chibi",
+  "img": "chibi.webp"
+ },
+ {
+  "name": "美漫/漫画",
+  "desc": "漫画分镜感",
+  "tag": "comic",
+  "img": "comic.webp"
+ },
+ {
+  "name": "四格漫画",
+  "desc": "四格排版",
+  "tag": "4koma",
+  "img": "4koma.webp"
+ },
+ {
+  "name": "复古画风",
+  "desc": "老动画/复古上色",
+  "tag": "retro artstyle",
+  "img": "retro_artstyle.webp"
+ },
+ {
+  "name": "浮世绘",
+  "desc": "日本传统版画风",
+  "tag": "ukiyo-e",
+  "img": "ukiyo-e.webp"
+ },
+ {
+  "name": "传统媒介",
+  "desc": "手绘颜料质感",
+  "tag": "traditional media",
+  "img": "traditional_media.webp"
+ },
+ {
+  "name": "矢量描摹",
+  "desc": "矢量平涂描边",
+  "tag": "vector trace",
+  "img": "vector_trace.webp"
+ },
+ {
+  "name": "高对比",
+  "desc": "强明暗对比",
+  "tag": "high contrast",
+  "img": "high_contrast.webp"
+ },
+ {
+  "name": "柔光",
+  "desc": "柔和漫射光",
+  "tag": "soft lighting",
+  "img": "soft_lighting.webp"
+ },
+ {
+  "name": "逆光",
+  "desc": "背后打光、轮廓光",
+  "tag": "backlighting",
+  "img": "backlighting.webp"
+ },
+ {
+  "name": "电影光效",
+  "desc": "电影感的布光",
+  "tag": "cinematic lighting",
+  "img": "cinematic_lighting.webp"
+ },
+ {
+  "name": "景深",
+  "desc": "背景虚化",
+  "tag": "depth of field",
+  "img": "depth_of_field.webp"
+ },
+ {
+  "name": "泛光",
+  "desc": "高光溢出",
+  "tag": "bloom",
+  "img": "bloom.webp"
+ },
+ {
+  "name": "镜头光晕",
+  "desc": "光斑/耀斑",
+  "tag": "lens flare",
+  "img": "lens_flare.webp"
+ },
+ {
+  "name": "暗角",
+  "desc": "四角压暗",
+  "tag": "vignetting",
+  "img": "vignetting.webp"
+ },
+ {
+  "name": "色散",
+  "desc": "镜头色边",
+  "tag": "chromatic aberration",
+  "img": "chromatic_aberration.webp"
+ },
+ {
+  "name": "漫画封面",
+  "desc": "杂志封面排版感",
+  "tag": "manga cover",
+  "img": "manga_cover.webp"
+ },
+ {
+  "name": "海报风",
+  "desc": "平面设计构图",
+  "tag": "poster",
+  "img": "poster.webp"
+ },
+ {
+  "name": "厚涂人像",
+  "desc": "厚涂质感人像",
+  "tag": "claymore (style)",
+  "img": "claymore_style.webp"
+ },
+ {
+  "name": "排线纹理",
+  "desc": "交叉排线阴影",
+  "tag": "hatching (texture)",
+  "img": "hatching_texture.webp"
+ },
+ {
+  "name": "网点",
+  "desc": "网点/抖动色阶",
+  "tag": "dithering",
+  "img": "dithering.webp"
+ },
+ {
+  "name": "半调网点",
+  "desc": "印刷网点质感",
+  "tag": "halftone",
+  "img": "halftone.webp"
+ },
+ {
+  "name": "漫画网点",
+  "desc": "漫画网点纸效果",
+  "tag": "screentone",
+  "img": "screentone.webp"
+ },
+ {
+  "name": "速写本",
+  "desc": "速写本页面感",
+  "tag": "sketchbook",
+  "img": "sketchbook.webp"
+ },
+ {
+  "name": "国风水墨",
+  "desc": "水墨写意",
+  "tag": "traditional chinese painting",
+  "img": "traditional_chinese_painting.webp"
+ },
+ {
+  "name": "水墨",
+  "desc": "墨色晕染",
+  "tag": "ink wash painting",
+  "img": "ink_wash_painting.webp"
+ },
+ {
+  "name": "彩虹风",
+  "desc": "NijiJourney 风格",
+  "tag": "niji style",
+  "img": "niji_style.webp"
+ },
+ {
+  "name": "吉卜力风",
+  "desc": "宫崎骏动画质感",
+  "tag": "studio ghibli (style)",
+  "img": "studio_ghibli_style.webp"
+ },
+ {
+  "name": "新海诚风",
+  "desc": "新海诚式光影",
+  "tag": "shin'ya (style)",
+  "img": "shin'ya_style.webp"
+ },
+ {
+  "name": "可爱风",
+  "desc": "萌系可爱",
+  "tag": "kawaii",
+  "img": "kawaii.webp"
+ },
+ {
+  "name": "暗黑奇幻",
+  "desc": "阴郁奇幻氛围",
+  "tag": "dark fantasy",
+  "img": "dark_fantasy.webp"
+ },
+ {
+  "name": "赛博朋克",
+  "desc": "霓虹未来感",
+  "tag": "cyberpunk",
+  "img": "cyberpunk.webp"
+ },
+ {
+  "name": "蒸汽波",
+  "desc": "紫粉霓虹复古",
+  "tag": "vaporwave",
+  "img": "vaporwave.webp"
+ }
+]
