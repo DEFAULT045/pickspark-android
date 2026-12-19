@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PickSpark</string>
+    <color name="paper">#F2F2F7</color>
+    <color name="ic_launcher_background">#151A4A</color>
+</resources>

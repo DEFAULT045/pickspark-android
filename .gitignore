@@ -1,30 +1,22 @@
-# 依赖与构建产物
-node_modules/
-dist/
+# Gradle 构建产物与本机配置
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
 
-# Android 构建产物与本机配置
-android/.gradle/
-android/build/
-android/app/build/
-android/local.properties
-android/capacitor-cordova-android-plugins/
-android/app/src/main/assets/public/
-android/app/src/main/assets/capacitor.config.json
-android/app/src/main/assets/capacitor.plugins.json
-android/app/src/main/res/xml/config.xml
+# IDE 与系统文件
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+.vscode/
 
-# 签名文件
+# 签名与安装包
 *.jks
 *.keystore
 *.apk
 *.aab
 
-# 系统与编辑器
-.DS_Store
-Thumbs.db
-.idea/
-.vscode/
+# 日志
 *.log
-
-# 测试运行产物
-tests/js_out.json

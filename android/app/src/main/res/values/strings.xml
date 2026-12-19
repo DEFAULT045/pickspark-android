@@ -1,7 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<resources>
-    <string name="app_name">PickSpark</string>
-    <string name="title_activity_main">PickSpark</string>
-    <string name="package_name">com.promptworkbench.app</string>
-    <string name="custom_url_scheme">com.promptworkbench.app</string>
-</resources>
