@@ -1,7 +1,7 @@
 {
-  "name": "prompt-workbench-android",
-  "version": "1.2.0",
-  "description": "",
+  "name": "pickspark-android",
+  "version": "1.4.0",
+  "description": "PickSpark — AI art prompt workbench for Android (Capacitor + vanilla JS)",
   "main": "index.js",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -15,6 +15,7 @@
     "@capacitor/cli": "^7.6.11",
     "@capacitor/clipboard": "^7.0.4",
     "@capacitor/core": "^7.6.11",
+    "@capacitor/local-notifications": "^7.0.7",
     "@capacitor/preferences": "^7.0.4",
     "@capacitor/splash-screen": "^7.0.5",
     "@capacitor/status-bar": "^7.0.6",

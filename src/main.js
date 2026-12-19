@@ -1,10 +1,17 @@
 import './styles.css'
 import * as core from './core.js'
-import { initStorage, storeGet, storeSet, copyText, chatCompletion } from './platform.js'
+import * as daily from './daily.js'
+import * as preview from './preview.js'
+import { initStorage, storeGet, storeSet, copyText, chatCompletion, httpGetJson, fetchImageDataUrl, isNativePlatform, scheduleDailyNotification, cancelDailyNotification, onDailyNotificationTap, checkOnline } from './platform.js'
 
 /* ============================================================
    常量 / 状态
    ============================================================ */
+const APP_VERSION = '1.4.0'
+const APP_REPO = 'DEFAULT045/pickspark-android'
+const APP_REPO_URL = `https://github.com/${APP_REPO}`
+const RELEASE_API = `https://api.github.com/repos/${APP_REPO}/releases/latest`
+
 const K = {
   api: 'pw_api',
   settings: 'pw_settings',
@@ -15,11 +22,15 @@ const K = {
   result: 'pw_result',
   draft: 'pw_draft',
   appear: 'pw_appear',
+  daily: 'pw_daily',
+  updateDismiss: 'pw_update_dismiss',
 }
 const DEFAULT_API = { url: 'https://api.deepseek.com', model: 'deepseek-chat', key: '' }
 const DEFAULT_SETTINGS = {
   density: 'normal', neg: 'full', polish: 'tmpl', nsfwMode: false, showNsfw: false, favTop: false,
   theme: 'apple', colorMode: 'auto', models: null, resultNeg: true, copyScope: 'selected',
+  dailyNotify: true, dailyTime: '09:00', civitaiKey: '',
+  previewCache: true, checkUpdate: true,
 }
 const MODEL_DEFS = [
   { key: 'moss', name: 'MOSS 中文', desc: '中文自然语言段落，适合中文模型' },
@@ -62,6 +73,13 @@ const S = {
   cat: '全部', sub: '全部', q: '', shown: PAGE,
   scroll: {},
   sheetOnClose: null,
+  daily: { loading: false, error: '', notice: '', date: '', sig: '', period: '', pool: [], index: 0, item: null, imageData: '', fetchedAt: 0 },
+  dailyBusy: false,
+  online: true,           // 外网可达（启动探测 + online/offline 事件）
+  netChecking: false,
+  update: null,           // 检测到的新版本 { version, url, notes, apkUrl }
+  updateChecking: false,
+  pvPool: new Map(),      // 标签预览：tag -> { items, index }（会话内候选池）
 }
 
 /* ============================================================
@@ -147,6 +165,7 @@ async function fetchJson(url) {
 async function boot() {
   try {
     await initStorage(Object.values(K))
+    const onlineP = checkOnline()
     S.settings = { ...DEFAULT_SETTINGS, ...storeGet(K.settings, {}) }
     S.apiCfg = { ...DEFAULT_API, ...storeGet(K.api, {}) }
     S.favs = storeGet(K.fav, []) || []
@@ -155,6 +174,16 @@ async function boot() {
     S.customChars = storeGet(K.custom, []) || []
     S.draft = storeGet(K.draft, '') || ''
     S.result = storeGet(K.result, null)
+    const dc = storeGet(K.daily, null)
+    if (dc && typeof dc === 'object') {
+      S.daily = {
+        ...S.daily,
+        date: String(dc.date || ''), sig: String(dc.sig || ''), period: String(dc.period || ''),
+        pool: Array.isArray(dc.pool) ? dc.pool : [], index: Number(dc.index) || 0,
+        item: dc.item || null, imageData: typeof dc.imageData === 'string' ? dc.imageData : '',
+        fetchedAt: Number(dc.fetchedAt) || 0, loading: false, error: '', notice: '',
+      }
+    }
     const savedAp = storeGet(K.appear, {}) || {}
     S.appear = { ...DEFAULT_APPEARANCE, ...savedAp }
     S.appear.scale = Math.max(1, Math.min(2.6, Number(S.appear.scale) || 1))
@@ -185,6 +214,7 @@ async function boot() {
     ])
     S.data = { tagsData, extra, charsApp, styles, colorRaw }
     S.seriesMap = seriesMap || { roles: {}, kinds: {}, aliases: {} }
+    S.online = await onlineP
     applyTheme()
     rebuildLibrary()
 
@@ -193,9 +223,16 @@ async function boot() {
 
     $('#boot').remove()
     ;['#topbar', '#view', '#tabbar'].forEach(sel => { const el = $(sel); if (el) el.hidden = false })
+    if (isLowPowerDevice()) document.documentElement.classList.add('low-power')
+    setupTopbarMetrics()
     bindShell()
     updateShell()
     switchTab(S.tab, true)
+    onDailyNotificationTap(() => { if (S.tab !== 'daily') switchTab('daily') })
+    if (S.settings.dailyNotify) syncDailyNotify({ ask: false })
+    setupNetworkWatch()
+    if (!S.online) setTimeout(() => toast('当前未联网，每日一图已暂停', 1800), 400)
+    else if (S.settings.checkUpdate) checkForUpdate({ silent: true })
     // 首次打开：选择常用模型
     if (!Array.isArray(S.settings.models) || !S.settings.models.length) {
       setTimeout(() => openPrefSheet(), 120)
@@ -261,6 +298,17 @@ function updateShell() {
     b.classList.toggle('active', on)
     b.setAttribute('aria-current', on ? 'page' : 'false')
   })
+  // 每日板块：未联网时调暗并禁用，联网后自动恢复
+  const dailyTab = $('#tabbar .tab[data-tab="daily"]')
+  if (dailyTab) {
+    dailyTab.classList.toggle('is-offline', !S.online)
+    dailyTab.setAttribute('aria-disabled', String(!S.online))
+  }
+  const bDaily = $('#badgeDaily')
+  if (bDaily) {
+    if (!S.online) { bDaily.hidden = false; bDaily.textContent = '离线'; bDaily.classList.add('off') }
+    else if (bDaily.classList.contains('off')) { bDaily.hidden = true; bDaily.textContent = ''; bDaily.classList.remove('off') }
+  }
   const dock = $('#genDock')
   if (dock) {
     const show = S.tab === 'selected'
@@ -269,6 +317,7 @@ function updateShell() {
   }
   const view = $('#view')
   if (view) view.classList.toggle('tab-selected', S.tab === 'selected')
+  scheduleScrollChrome()
 }
 
 function bindShell() {
@@ -294,6 +343,7 @@ function bindShell() {
   view.addEventListener('pointerdown', (e) => {
     const row = e.target.closest && e.target.closest('.tag-row')
     if (!row || S.tab !== 'library') return
+    if (e.target.closest('.pv-btn, .pv-panel')) return
     lpFired = false
     clearTimeout(lpTimer)
     lpTimer = setTimeout(() => {
@@ -309,6 +359,7 @@ function bindShell() {
   view.addEventListener('contextmenu', (e) => {
     const row = e.target.closest && e.target.closest('.tag-row')
     if (!row || S.tab !== 'library') return
+    if (e.target.closest('.pv-btn, .pv-panel')) return
     e.preventDefault()
     if (row.dataset.cgRow) openGroupColorSheet(row.dataset.cgRow)
     else openTagDetail(row.dataset.en)
@@ -317,24 +368,333 @@ function bindShell() {
 }
 
 /* ============================================================
+   过渡动画 & 滚动模糊联动
+   ============================================================ */
+const TAB_ORDER = ['library', 'daily', 'selected', 'results', 'draft']
+let topbarH = 0
+let chromeRaf = 0
+
+function prefersReducedMotion() {
+  try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch (e) { return false }
+}
+function isLowPowerDevice() {
+  try {
+    const c = navigator.hardwareConcurrency || 8
+    const m = navigator.deviceMemory || 4
+    return c <= 4 && m <= 2
+  } catch (e) { return false }
+}
+
+function animatePageIn(dir = 'fade') {
+  const v = $('#view')
+  if (!v || prefersReducedMotion()) return
+  const low = isLowPowerDevice()
+  const dx = (low || dir === 'fade') ? 0 : (dir === 'right' ? 26 : dir === 'left' ? -26 : 0)
+  const dy = low ? 0 : (dir === 'fade' ? 5 : 0)
+  try {
+    if (v.getAnimations) v.getAnimations().forEach(a => { if (a.id === 'pageIn') a.cancel() })
+    const anim = v.animate([
+      { opacity: 0, transform: `translate3d(${dx}px, ${dy}px, 0)` },
+      { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+    ], { duration: low || dir === 'fade' ? 200 : 300, easing: 'cubic-bezier(.22,.8,.24,1)' })
+    anim.id = 'pageIn'
+  } catch (e) { /* 不支持 WAAPI 时直接显示 */ }
+}
+
+function animateRise(items, { delay = 26, duration = 280 } = {}) {
+  if (!items || !items.length || prefersReducedMotion()) return
+  const low = isLowPowerDevice()
+  Array.from(items).forEach((el, i) => {
+    try {
+      el.animate([
+        { opacity: 0, transform: low ? 'none' : 'translate3d(0, 10px, 0)' },
+        { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+      ], { duration: low ? 180 : duration, delay: Math.min(i, 8) * delay, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' })
+    } catch (e) {}
+  })
+}
+
+function scheduleScrollChrome() {
+  if (chromeRaf) return
+  chromeRaf = requestAnimationFrame(() => { chromeRaf = 0; updateScrollChrome() })
+}
+
+function updateScrollChrome() {
+  const v = $('#view')
+  if (!v) return
+  const y = Math.max(0, v.scrollTop)
+  const tb = $('#topbar')
+  if (tb && !tb.hidden) {
+    const shift = Math.max(0, Math.min(y, topbarH))
+    tb.style.transform = shift > 0.4 ? `translate3d(0, ${-shift.toFixed(1)}px, 0)` : ''
+    tb.classList.toggle('is-glass', y > 2)
+    tb.classList.toggle('is-hidden-up', topbarH > 0 && shift >= topbarH - 0.5)
+  }
+  const head = v.querySelector('.lib-head')
+  if (head) head.classList.toggle('is-glass', y > topbarH + 8)
+  const bar = $('#tabbar')
+  if (bar && !bar.hidden) {
+    const vr = v.getBoundingClientRect()
+    const br = bar.getBoundingClientRect()
+    let bottom = vr.top
+    const kids = v.children
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const r = kids[i].getBoundingClientRect()
+      if (r.height > 0 && r.width > 0) { bottom = r.bottom; break }
+    }
+    bar.classList.toggle('is-glass', bottom > br.top + 2)
+  }
+}
+
+function setupTopbarMetrics() {
+  const tb = $('#topbar'), app = $('#app')
+  if (!tb || !app) return
+  const apply = () => {
+    if (tb.hidden) return
+    const h = Math.round(tb.getBoundingClientRect().height || 0)
+    if (h > 0 && Math.abs(h - topbarH) >= 1) {
+      topbarH = h
+      app.style.setProperty('--top-h', h + 'px')
+      scheduleScrollChrome()
+    }
+  }
+  apply()
+  if (window.ResizeObserver) {
+    try { new ResizeObserver(apply).observe(tb) } catch (e) {}
+  }
+  window.addEventListener('resize', apply)
+}
+
+/* ============================================================
+   联网状态 / 应用更新
+   ============================================================ */
+let netWatchReady = false
+function setupNetworkWatch() {
+  if (netWatchReady) return
+  netWatchReady = true
+  window.addEventListener('offline', () => setOnline(false))
+  window.addEventListener('online', () => refreshOnline())
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !S.online) refreshOnline() })
+  // 断网期间每 8 秒探测一次，网络恢复（即使 online 事件没触发）也能自动恢复每日板块
+  setInterval(() => { if (!S.online) refreshOnline() }, 8000)
+}
+async function refreshOnline() {
+  if (S.netChecking) return
+  S.netChecking = true
+  try { setOnline(await checkOnline()) }
+  finally { S.netChecking = false }
+}
+function setOnline(ok) {
+  const next = !!ok
+  if (S.online === next) return
+  S.online = next
+  if (!next && S.tab === 'daily') switchTab('library')
+  updateShell()
+  if (!next) toast('网络已断开，每日一图已暂停', 1800)
+  else {
+    toast('网络已恢复，每日一图已重新开启', 1600)
+    if (S.settings.checkUpdate) checkForUpdate({ silent: true })
+  }
+}
+
+function parseVersion(v) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/i.exec(String(v || '').trim())
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
+}
+function compareVersion(a, b) {
+  const x = parseVersion(a), y = parseVersion(b)
+  if (!x || !y) return 0
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]
+  return 0
+}
+function updateBannerHtml() {
+  const u = S.update
+  if (!u || storeGet(K.updateDismiss, '') === u.version) return ''
+  return `<div class="update-banner" id="updateBanner" role="status">
+    <span class="ub-ico">${ico('spark', 18)}</span>
+    <div class="ub-main"><b>发现新版本 v${esc(u.version)}</b><span>点此查看更新说明并下载</span></div>
+    <button class="btn xs primary" data-act="update-open" type="button">查看</button>
+    <button class="ub-close" data-act="update-dismiss" type="button" aria-label="忽略此版本">×</button>
+  </div>`
+}
+function injectUpdateBanner() {
+  if (!S.update || storeGet(K.updateDismiss, '') === S.update.version) return
+  if (S.tab !== 'library' || $('#updateBanner')) return
+  const view = $('#view'), head = view && view.querySelector('.lib-head')
+  if (head) head.insertAdjacentHTML('afterend', updateBannerHtml())
+}
+function dismissUpdate() {
+  if (S.update) storeSet(K.updateDismiss, S.update.version)
+  const b = $('#updateBanner')
+  if (b) b.remove()
+}
+async function checkForUpdate({ silent = true } = {}) {
+  if (S.updateChecking) return { ok: true, update: S.update }
+  if (!S.online) {
+    if (!silent) toast('当前未联网，无法检查更新', 1500)
+    return { ok: false, error: 'offline' }
+  }
+  S.updateChecking = true
+  try {
+    const data = await httpGetJson(RELEASE_API, { Accept: 'application/vnd.github+json' }, 9000)
+    const tag = String((data && (data.tag_name || data.name)) || '').trim()
+    if (!parseVersion(tag)) throw new Error('bad version')
+    if (compareVersion(tag, APP_VERSION) > 0) {
+      const assets = Array.isArray(data.assets) ? data.assets : []
+      const apk = assets.find(a => /\.apk$/i.test(String((a && a.name) || '')))
+      S.update = {
+        version: tag.replace(/^v/i, ''),
+        tag,
+        url: data.html_url || `${APP_REPO_URL}/releases`,
+        notes: String(data.body || '').trim().slice(0, 1400),
+        apkUrl: apk ? apk.browser_download_url : '',
+        publishedAt: data.published_at || '',
+      }
+      injectUpdateBanner()
+      if (!silent) toast(`发现新版本 ${tag}`, 1600)
+      return { ok: true, update: S.update }
+    }
+    S.update = null
+    const b = $('#updateBanner')
+    if (b) b.remove()
+    if (!silent) toast(`已是最新版本 v${APP_VERSION}`, 1500)
+    return { ok: true, update: null }
+  } catch (e) {
+    if (!silent) toast('检查更新失败，请检查网络后重试', 1800)
+    return { ok: false, error: 'network' }
+  } finally {
+    S.updateChecking = false
+  }
+}
+
+function openUpdateSheet() {
+  const u = S.update
+  if (!u) return
+  const dl = u.apkUrl || u.url
+  openSheet({
+    title: `发现新版本 v${u.version}`, kicker: 'UPDATE · GITHUB RELEASES',
+    html: `
+      <div class="upd-head">
+        <span class="upd-cur">当前 v${esc(APP_VERSION)}</span>
+        <span class="upd-arrow">→</span>
+        <span class="upd-new">v${esc(u.version)}</span>
+      </div>
+      ${u.notes ? `<div class="section-label">更新说明</div><div class="upd-notes">${esc(u.notes)}</div>` : ''}
+      <div class="about-box">安装包来自 GitHub Releases，下载后覆盖安装即可，本机词库与设置会保留；也可在「设置 → 关于 PickSpark」里随时手动检查更新。</div>
+    `,
+    foot: `<button class="btn" data-upd-close type="button">稍后</button><a class="btn primary" href="${esc(dl)}" target="_blank" rel="noopener noreferrer">${ico('arrow', 15)} 前往下载</a>`,
+    onOpen(body) {
+      const sheet = body.closest('.sheet')
+      sheet.querySelector('[data-upd-close]').addEventListener('click', () => closeSheet())
+    },
+  })
+}
+
+function aboutMarkSvg() {
+  return `<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
+    <rect width="64" height="64" rx="14" fill="#F2ECE0"/>
+    <rect x="1" y="1" width="62" height="62" rx="13" fill="none" stroke="#18150F" stroke-width="2.2"/>
+    <circle cx="34" cy="35" r="22" fill="#18150F"/>
+    <circle cx="32" cy="33" r="22" fill="#D23A20" stroke="#18150F" stroke-width="1.8"/>
+    <text x="32" y="33.5" text-anchor="middle" dominant-baseline="central" font-size="27" font-weight="700" fill="#F2ECE0" font-family="'Songti SC','Noto Serif CJK SC',serif">词</text>
+  </svg>`
+}
+
+function openAbout() {
+  openSheet({
+    title: '关于 PickSpark', kicker: 'ABOUT',
+    html: `
+      <div class="about-hero">
+        <div class="about-mark">${aboutMarkSvg()}</div>
+        <div class="about-name"><b>PickSpark</b><span>v${esc(APP_VERSION)}</span></div>
+        <p class="about-lead">AI 绘画提示词工作台：离线词库、颜色归组与多模型提示词生成，附带 Civitai 每日一图、Safebooru 标签预览图和可选的 OpenAI 兼容 API 润色。纯本机运行，无账号、无云端同步。</p>
+      </div>
+      <div class="section-label">应用仓库</div>
+      <div class="about-repo">
+        <a class="about-repo-url" href="${APP_REPO_URL}" target="_blank" rel="noopener noreferrer">${esc(APP_REPO_URL)}</a>
+        <button class="btn sm" id="btnCopyRepo" type="button">${ico('copy', 14)} 复制</button>
+      </div>
+      <a class="set-link about-link" href="${APP_REPO_URL}/releases" target="_blank" rel="noopener noreferrer">
+        <span class="sl-main"><b>版本发布与更新日志</b><span>GitHub Releases · 安装包与历史版本</span></span>
+        <span class="sl-arr" aria-hidden="true">→</span>
+      </a>
+      <a class="set-link about-link" href="https://github.com/Overstar66/prompt-workbench" target="_blank" rel="noopener noreferrer">
+        <span class="sl-main"><b>原项目 prompt-workbench</b><span>词库、画风图与规则层的来源（MIT）</span></span>
+        <span class="sl-arr" aria-hidden="true">→</span>
+      </a>
+      <div class="section-label">版本信息</div>
+      <div class="set-card">
+        <div class="about-row"><b>当前版本</b><span>v${esc(APP_VERSION)}</span></div>
+        <div class="about-row"><b>开源许可</b><span>MIT</span></div>
+        <div class="about-row"><b>内容</b><span>词库 18,296 · 角色 3,030 · 作品 356 · 画风 50</span></div>
+        <div class="about-row"><b>联网功能</b><span>Civitai 每日一图 · Safebooru 预览图 · 可选 AI 接口</span></div>
+      </div>
+      <div class="section-label">检查更新</div>
+      <div class="about-update">
+        <button class="btn" id="btnAboutCheck" type="button">${ico('refresh', 15)} 检查更新</button>
+        <span id="aboutUpdateMsg">当前 v${esc(APP_VERSION)}${S.update ? ' · 已有新版本 v' + esc(S.update.version) : ''}</span>
+      </div>
+      <div class="about-box">PickSpark 是 Overstar66/prompt-workbench（MIT）的 Android 移植版：本地规则生成与原版逐字对拍一致，不含图反推与本地模型。应用图标与启动图为原创生成，词库与画风图版权归原项目及各权利人所有。</div>
+    `,
+    foot: `<button class="btn primary" id="btnAboutDone" type="button">完成</button>`,
+    onOpen(body) {
+      const sheet = body.closest('.sheet')
+      const msg = $('#aboutUpdateMsg', body)
+      const checkBtn = $('#btnAboutCheck', body)
+      $('#btnCopyRepo', body).addEventListener('click', async () => {
+        const ok = await copyText(APP_REPO_URL)
+        toast(ok ? '已复制仓库地址' : '复制失败，请长按地址手动复制', 1500)
+      })
+      checkBtn.addEventListener('click', async () => {
+        if (checkBtn.disabled) return
+        checkBtn.disabled = true
+        const old = checkBtn.innerHTML
+        checkBtn.innerHTML = `${ico('refresh', 15)} 检查中…`
+        if (msg) msg.textContent = '正在查询 GitHub Releases…'
+        const r = await checkForUpdate({ silent: true })
+        if (checkBtn.isConnected) { checkBtn.disabled = false; checkBtn.innerHTML = old }
+        if (!msg || !msg.isConnected) return
+        if (!r.ok) msg.textContent = r.error === 'offline' ? '当前未联网，无法检查更新' : '检查失败，请稍后重试'
+        else if (r.update) msg.textContent = `发现新版本 v${r.update.version}，可在上方「版本发布与更新日志」下载`
+        else msg.textContent = `已是最新版本 v${APP_VERSION}`
+      })
+      sheet.querySelector('#btnAboutDone').addEventListener('click', () => closeSheet())
+    },
+  })
+}
+
+/* ============================================================
    导航
    ============================================================ */
 function switchTab(tab, initial = false) {
   if (!S.scroll) S.scroll = {}
-  if (!initial && S.tab) S.scroll[S.tab] = $('#view').scrollTop
+  if (tab === 'daily' && !S.online) {
+    if (!initial) toast('当前未联网，每日一图暂不可用', 1600)
+    tab = 'library'
+  }
+  const prev = S.tab
+  if (!initial && prev) S.scroll[prev] = $('#view').scrollTop
   S.tab = tab
   updateShell()
   if (tab === 'library') renderLibrary()
+  else if (tab === 'daily') { renderDaily(); loadDaily(); ensureDailyNotifyAsked() }
   else if (tab === 'selected') renderSelected()
   else if (tab === 'results') renderResults()
   else if (tab === 'draft') renderDraft()
   const v = $('#view')
   const keep = initial ? 0 : (S.scroll[tab] || 0)
-  requestAnimationFrame(() => { v.scrollTop = keep })
+  const pi = TAB_ORDER.indexOf(prev), ni = TAB_ORDER.indexOf(tab)
+  const dir = !prev || prev === tab ? 'fade' : (ni > pi ? 'right' : 'left')
+  requestAnimationFrame(() => {
+    v.scrollTop = keep
+    updateScrollChrome()
+    if (!initial) animatePageIn(dir)
+  })
 }
 
 function renderCurrent() {
   if (S.tab === 'library') renderLibrary()
+  else if (S.tab === 'daily') { renderDaily(); loadDaily() }
   else if (S.tab === 'selected') renderSelected()
   else if (S.tab === 'results') renderResults()
   else if (S.tab === 'draft') renderDraft()
@@ -342,6 +702,7 @@ function renderCurrent() {
 }
 
 function onViewScroll() {
+  scheduleScrollChrome()
   if (S.tab !== 'library') return
   const v = $('#view')
   if (v.scrollTop + v.clientHeight >= v.scrollHeight - 140) loadMoreTags()
@@ -668,6 +1029,7 @@ function colorGroupRowHtml(g, repEn = '') {
       <span class="tag-en">${sub}</span>
     </span>
     <span class="tag-acts">
+      ${pvBtnHtml(favEn || g.rep || g.baseEn || '', g.zh)}
       ${favEn ? `<button class="fav-btn ${fav ? 'on' : ''}" type="button" data-fav="${esc(favEn)}" aria-label="${fav ? '取消收藏' : '收藏'}">${fav ? '★' : '☆'}</button>` : ''}
       <span class="cg-avail" aria-hidden="true">${cur && cur.hex ? `<i class="cg-cur" style="background:${esc(cur.hex)}"></i>` : `<span class="cg-stack">${dots}</span>`}<span class="cg-arrow">${ico('chev', 16)}</span></span>
     </span>
@@ -968,11 +1330,15 @@ function enterSeries(name) {
   S.series = name; S.q = ''; S.shown = PAGE
   renderLibrary()
   const v = $('#view'); if (v) v.scrollTop = 0
+  updateScrollChrome()
+  animatePageIn('right')
 }
 function exitSeries() {
   S.series = null; S.q = ''; S.shown = PAGE
   renderLibrary()
   const v = $('#view'); if (v) v.scrollTop = 0
+  updateScrollChrome()
+  animatePageIn('left')
 }
 
 function groupMatchQ(g, q) {
@@ -1098,10 +1464,183 @@ function tagRowHtml(e) {
       ${appTxt ? `<span class="tag-app">${esc(appTxt)}</span>` : ''}
     </span>
     <span class="tag-acts">
+      ${pvBtnHtml(en, e.zh)}
       <button class="fav-btn ${fav ? 'on' : ''}" type="button" data-fav="${esc(en)}" aria-label="${fav ? '取消收藏' : '收藏'}">${fav ? '★' : '☆'}</button>
       <span class="add-mark" aria-hidden="true">${selected ? '✓' : (kind ? '◐' : '＋')}</span>
     </span>
   </div>`
+}
+
+/* ---------- 标签预览图（Safebooru 按需加载，点击展开/收起） ---------- */
+const PV_LIMIT = 24
+
+function pvBtnHtml(en, label = '') {
+  if (!en) return ''
+  return `<button class="pv-btn" type="button" data-pv-btn="${esc(en)}" aria-label="${esc(label ? '预览 ' + label + ' 的图片' : '预览图片')}" aria-expanded="false">${ico('image', 17)}</button>`
+}
+
+function pvPanelHtml(en) {
+  return `<div class="pv-stage loading" data-pv-stage><div class="pv-skel" aria-hidden="true"></div></div>
+    <div class="pv-bar">
+      <span class="pv-meta" data-pv-meta>正在搜索图片…</span>
+      <button class="pv-next" type="button" data-pv-next="${esc(en)}" hidden>${ico('refresh', 14)}换一张</button>
+    </div>`
+}
+
+function pvSetLoading(panelEl) {
+  const stage = panelEl.querySelector('[data-pv-stage]')
+  if (!stage) return
+  stage.className = 'pv-stage loading'
+  stage.innerHTML = '<div class="pv-skel" aria-hidden="true"></div>'
+  const meta = panelEl.querySelector('[data-pv-meta]')
+  if (meta) meta.textContent = '正在搜索图片…'
+  const next = panelEl.querySelector('[data-pv-next]')
+  if (next) next.hidden = true
+}
+
+function pvMessage(panelEl, kind, text, { retry = false, hideNext = false } = {}) {
+  const stage = panelEl.querySelector('[data-pv-stage]')
+  if (!stage) return
+  panelEl._pvSeq = (panelEl._pvSeq || 0) + 1
+  stage.className = 'pv-stage is-' + kind
+  stage.innerHTML = `<div class="pv-msg"><span>${esc(text)}</span>${retry ? '<button class="pv-retry" type="button" data-pv-retry>重试</button>' : ''}</div>`
+  if (hideNext) {
+    const next = panelEl.querySelector('[data-pv-next]')
+    if (next) next.hidden = true
+  }
+}
+
+function toggleTagPreview(btn) {
+  const row = btn.closest('.tag-row')
+  const en = btn.dataset.pvBtn
+  if (!row || !en) return
+  const opened = row.querySelector('.pv-panel')
+  if (opened) {
+    opened.remove()
+    row.classList.remove('pv-open')
+    btn.classList.remove('on')
+    btn.setAttribute('aria-expanded', 'false')
+    return
+  }
+  btn.classList.add('on')
+  btn.setAttribute('aria-expanded', 'true')
+  row.classList.add('pv-open')
+  const panel = document.createElement('div')
+  panel.className = 'pv-panel'
+  panel.dataset.pvPanel = en
+  panel.innerHTML = pvPanelHtml(en)
+  row.appendChild(panel)
+  loadTagPreview(panel, en)
+  requestAnimationFrame(() => {
+    try {
+      if (prefersReducedMotion()) row.scrollIntoView({ block: 'nearest' })
+      else row.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    } catch (e) { /* ignore */ }
+  })
+}
+
+async function loadTagPreview(panelEl, en, { fresh = false } = {}) {
+  if (!panelEl || !panelEl.isConnected) return
+  const tag = preview.toTag(en)
+  if (!tag) return
+  const cacheOn = S.settings.previewCache !== false
+  if (fresh) S.pvPool.delete(tag)
+  let ent = S.pvPool.get(tag)
+  if (!ent && cacheOn) {
+    const cached = await preview.cacheGetTag(tag)
+    if (!panelEl.isConnected) return
+    if (cached && cached.items.length) ent = { items: cached.items, index: 0 }
+  }
+  if (!ent || !ent.items || !ent.items.length) {
+    pvSetLoading(panelEl)
+    try {
+      const items = await preview.searchTag(tag, { limit: PV_LIMIT })
+      if (!panelEl.isConnected) return
+      if (!items.length) {
+        S.pvPool.set(tag, { items: [], index: 0 })
+        pvMessage(panelEl, 'empty', `Safebooru 没有找到「${en}」的图片`, { hideNext: true })
+        return
+      }
+      ent = { items, index: 0 }
+      S.pvPool.set(tag, ent)
+      if (cacheOn) preview.cachePutTag(tag, items).catch(() => {})
+    } catch (e) {
+      if (!panelEl.isConnected) return
+      pvMessage(panelEl, 'error', '图片搜索失败，请检查网络', { retry: true })
+      return
+    }
+  } else {
+    S.pvPool.set(tag, ent)
+  }
+  await showPvImage(panelEl, tag, en, ent)
+}
+
+async function showPvImage(panelEl, tag, en, ent) {
+  const item = ent.items[ent.index]
+  const stage = panelEl.querySelector('[data-pv-stage]')
+  if (!item || !stage) return
+  const seq = (panelEl._pvSeq = (panelEl._pvSeq || 0) + 1)
+  const meta = panelEl.querySelector('[data-pv-meta]')
+  const next = panelEl.querySelector('[data-pv-next]')
+  stage.className = 'pv-stage loading'
+  stage.innerHTML = '<div class="pv-skel" aria-hidden="true"></div>'
+  if (meta) meta.textContent = `Safebooru · ${ent.index + 1}/${ent.items.length}`
+  if (next) next.hidden = ent.items.length <= 1
+  const cacheOn = S.settings.previewCache !== false
+  let src = item.url
+  let delivered = false
+  if (cacheOn) {
+    const hit = await preview.cacheGetImage(tag, item.id)
+    if (panelEl._pvSeq !== seq || !panelEl.isConnected) return
+    if (hit) { src = hit; delivered = true }
+  }
+  if (!delivered && cacheOn) {
+    // 原生下先下载成 dataURL 再显示；浏览器无 CORS 时失败并回退直链
+    try {
+      const data = await preview.fetchImageData(item.url)
+      if (panelEl._pvSeq !== seq || !panelEl.isConnected) return
+      src = data
+      preview.cachePutImage(tag, item.id, data).catch(() => {})
+    } catch (e) { /* 回退到直链 */ }
+  }
+  if (panelEl._pvSeq !== seq || !panelEl.isConnected) return
+  paintPvImage(panelEl, src, item, seq)
+}
+
+function paintPvImage(panelEl, src, item, seq) {
+  const stage = panelEl.querySelector('[data-pv-stage]')
+  if (!stage) return
+  const img = new Image()
+  img.className = 'pv-img'
+  img.alt = ''
+  img.decoding = 'async'
+  let tried = false
+  img.onload = () => {
+    if (panelEl._pvSeq !== seq || !panelEl.isConnected) return
+    stage.className = 'pv-stage is-ok'
+    stage.innerHTML = ''
+    stage.appendChild(img)
+  }
+  img.onerror = () => {
+    if (panelEl._pvSeq !== seq || !panelEl.isConnected) return
+    if (!tried) {
+      tried = true
+      const fb = src !== item.url ? item.url : (item.preview && item.preview !== src ? item.preview : '')
+      if (fb) { img.src = fb; return }
+    }
+    pvMessage(panelEl, 'error', '图片加载失败，可换一张试试')
+  }
+  img.src = src
+}
+
+function pvNext(panelEl) {
+  const en = panelEl && panelEl.dataset.pvPanel
+  if (!en) return
+  const tag = preview.toTag(en)
+  const ent = S.pvPool.get(tag)
+  if (!ent || !ent.items || ent.items.length < 2) return
+  ent.index = (ent.index + 1) % ent.items.length
+  showPvImage(panelEl, tag, en, ent)
 }
 
 function renderLibrary() {
@@ -1137,6 +1676,7 @@ function renderLibrary() {
         </div>
       </div>
     </div>
+    ${updateBannerHtml()}
     <div id="listArea"></div>
   `
   S.shown = PAGE
@@ -1267,6 +1807,18 @@ function toggleFav(en) {
 /* 词库行 / 收藏 / 加载更多：统一事件委托 */
 $('#view').addEventListener('click', (e) => {
   const t = e.target
+  const pvBtn = t.closest('[data-pv-btn]')
+  if (pvBtn && S.tab === 'library') { e.stopPropagation(); toggleTagPreview(pvBtn); return }
+  const pvNextBtn = t.closest('[data-pv-next]')
+  if (pvNextBtn) { e.stopPropagation(); pvNext(pvNextBtn.closest('.pv-panel')); return }
+  const pvRetry = t.closest('[data-pv-retry]')
+  if (pvRetry) {
+    e.stopPropagation()
+    const panel = pvRetry.closest('.pv-panel')
+    if (panel) loadTagPreview(panel, panel.dataset.pvPanel, { fresh: true })
+    return
+  }
+  if (t.closest('.pv-panel')) return
   const sMore = t.closest('[data-series-more]')
   if (sMore) { S.expandedKinds.add(sMore.dataset.seriesMore); renderListArea(); return }
   const sCard = t.closest('[data-series]')
@@ -1601,6 +2153,10 @@ function renderResults() {
     </div>
     ${blocksHtml}
   `
+  if (S.animateResult) {
+    S.animateResult = false
+    animateRise(view.querySelectorAll('.out-block'), { delay: 34, duration: 300 })
+  }
   view.querySelectorAll('[data-filter]').forEach(el => el.addEventListener('click', () => {
     S.resultFilter = el.dataset.filter
     renderResults()
@@ -1679,6 +2235,263 @@ function renderDraft() {
 }
 
 /* ============================================================
+   每日一图（Civitai）
+   ============================================================ */
+let dailyNotifyAsked = false
+let dailyImgBusy = false
+
+function parseDailyTime(str) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(str || '').trim())
+  if (!m) return [9, 0]
+  return [Math.max(0, Math.min(23, Number(m[1]))), Math.max(0, Math.min(59, Number(m[2])))]
+}
+
+async function syncDailyNotify({ ask = false } = {}) {
+  if (!isNativePlatform()) return { native: false, ok: false }
+  if (!S.settings.dailyNotify) { await cancelDailyNotification(); return { native: true, ok: true, cancelled: true } }
+  const [h, m] = parseDailyTime(S.settings.dailyTime)
+  return scheduleDailyNotification(h, m, { ask })
+}
+
+function ensureDailyNotifyAsked() {
+  if (dailyNotifyAsked || !isNativePlatform() || !S.settings.dailyNotify) return
+  dailyNotifyAsked = true
+  syncDailyNotify({ ask: true }).then(r => {
+    if (r && r.reason === 'denied') toast('未开启通知权限，可在系统设置里允许通知', 2400)
+    else if (r && r.ok) toast(`每日 ${S.settings.dailyTime} 推送提醒已开启`, 1500)
+  })
+}
+
+function dailySig() {
+  return selectedModels().join(',') + '|' + ((S.settings.civitaiKey || '').trim() ? 'k' : '')
+}
+
+function persistDaily() {
+  const d = S.daily
+  storeSet(K.daily, {
+    date: d.date, sig: d.sig, period: d.period, pool: d.pool, index: d.index,
+    item: d.item, imageData: d.imageData, fetchedAt: d.fetchedAt,
+  })
+}
+
+async function hydrateDailyImage() {
+  const d = S.daily
+  if (!d.item || d.imageData || dailyImgBusy) return
+  const id = d.item.id
+  dailyImgBusy = true
+  try {
+    const dataUrl = await fetchImageDataUrl(d.item.imageUrl)
+    if (dataUrl && S.daily.item && S.daily.item.id === id) {
+      S.daily.imageData = dataUrl
+      persistDaily()
+      const img = $('#dailyImg')
+      if (img) {
+        img.dataset.fallbackTried = ''
+        img.src = dataUrl
+        const media = img.closest('.daily-media')
+        if (media) media.classList.remove('loading')
+      }
+    }
+  } catch (e) { /* 离线时继续显示远程地址，加载失败会提示 */ }
+  finally { dailyImgBusy = false }
+}
+
+async function loadDaily({ force = false } = {}) {
+  const today = daily.todayKey()
+  const sig = dailySig()
+  const d = S.daily
+  if (!S.online) return
+  if (!force && d.date === today && d.sig === sig && d.item) {
+    if (S.tab === 'daily') renderDaily()
+    if (!d.imageData) hydrateDailyImage()
+    return
+  }
+  if (S.dailyBusy) return
+  S.dailyBusy = true
+  d.loading = true
+  d.error = ''
+  d.notice = ''
+  if (S.tab === 'daily') renderDaily()
+  try {
+    const token = (S.settings.civitaiKey || '').trim()
+    const res = await daily.fetchDailyPool({ models: selectedModels(), token, fetchJson: httpGetJson })
+    if (!res.items.length) {
+      const err = new Error('所选常用模型暂时没有匹配的公开图片。可在设置里多选几个模型，或稍后再试。')
+      err.code = 'empty'
+      throw err
+    }
+    const idx = daily.pickIndex(res.items.length, today)
+    S.daily = {
+      loading: false, error: '', notice: '', date: today, sig, period: res.period,
+      pool: res.items, index: idx, item: res.items[idx], imageData: '', fetchedAt: Date.now(),
+    }
+    persistDaily()
+  } catch (e) {
+    const cur = S.daily
+    if (e && e.code === 'empty') {
+      S.daily = { ...cur, loading: false, error: e.message || '没有可用图片', notice: '', item: null, pool: [], index: 0, imageData: '' }
+      persistDaily()
+    } else if (cur.item && cur.pool && cur.pool.length) {
+      cur.loading = false
+      cur.error = ''
+      cur.notice = '网络不可用，显示的是上次缓存的图片'
+    } else {
+      cur.loading = false
+      cur.error = (e && e.message) || '加载失败，请检查网络后重试'
+    }
+  } finally {
+    S.dailyBusy = false
+    if (S.tab === 'daily') renderDaily()
+  }
+  if (S.daily.item && !S.daily.imageData) hydrateDailyImage()
+}
+
+function refreshDaily() {
+  if (!S.online) { toast('当前未联网，无法换图', 1500); return }
+  const d = S.daily
+  if (!d.pool || !d.pool.length) { loadDaily({ force: true }); return }
+  if (d.pool.length < 2) { toast('候选池只有这一张，稍后再试', 1400); return }
+  d.index = (d.index + 1) % d.pool.length
+  d.item = d.pool[d.index]
+  d.imageData = ''
+  d.notice = ''
+  persistDaily()
+  dailyImgBusy = false
+  renderDaily()
+  const v = $('#view')
+  if (v) v.scrollTo({ top: 0, behavior: 'smooth' })
+  hydrateDailyImage()
+  toast(`已换一张（${d.index + 1}/${d.pool.length}）`, 1200)
+}
+
+async function copyDailyAction(kind, btn) {
+  const it = S.daily.item
+  if (!it) return
+  let text = ''
+  if (kind === 'prompt') text = it.prompt
+  else if (kind === 'neg') text = it.negativePrompt
+  else text = daily.promptCopyText(it)
+  if (!text) { toast('没有可复制的内容'); return }
+  const ok = await copyText(text)
+  if (!ok) { toast('复制失败，请长按文本手动复制'); return }
+  toast(kind === 'neg' ? '已复制负向提示词' : kind === 'all' ? '已复制提示词与参数' : '已复制提示词')
+  if (btn) {
+    const old = btn.innerHTML
+    btn.classList.add('done')
+    btn.innerHTML = `${ico('check', 13)} 已复制`
+    setTimeout(() => { if (btn.isConnected) { btn.classList.remove('done'); btn.innerHTML = old } }, 1500)
+  }
+}
+
+function renderDaily() {
+  const view = $('#view')
+  if (!view) return
+  const d = S.daily || {}
+  const today = daily.todayKey()
+  const models = selectedModels()
+  const headHtml = `
+    <div class="view-head daily-head">
+      <div class="res-title-line">
+        <h2 class="view-title">每日一图</h2>
+        ${d.item && d.period ? `<span class="res-mode">${esc(daily.periodLabel(d.period))}</span>` : ''}
+      </div>
+      <p class="view-desc">${esc(daily.dateLabel(today))} · 按常用模型挑选：${esc(models.map(modelShortName).join(' / '))}</p>
+    </div>`
+  let body = ''
+  if (d.loading && !d.item) {
+    body = `
+      <div class="daily-card" id="dailyCard">
+        <div class="daily-media skel"></div>
+        <div class="daily-body">
+          <div class="daily-skel-line w60"></div>
+          <div class="daily-skel-line"></div>
+          <div class="daily-skel-line w80"></div>
+          <div class="daily-loading-tip">${ico('refresh', 14)} 正在从 Civitai 挑选今日图片…</div>
+        </div>
+      </div>`
+  } else if (d.error && !d.item) {
+    body = `
+      <div class="empty-state">
+        <div class="empty-ico">${ico('alert', 30)}</div>
+        <h3>今日图片没挑到</h3>
+        <p>${esc(d.error)}</p>
+        <button class="btn primary" data-act="daily-retry" type="button">${ico('refresh', 16)} 重新加载</button>
+      </div>`
+  } else if (d.item) {
+    const it = d.item
+    const imgSrc = d.imageData || it.imageUrl
+    const chips = []
+    if (it.model) chips.push(['模型', it.model])
+    if (it.steps !== '' && it.steps != null) chips.push(['Steps', it.steps])
+    if (it.cfg !== '' && it.cfg != null) chips.push(['CFG', it.cfg])
+    if (it.seed) chips.push(['Seed', it.seed])
+    if (it.sampler) chips.push(['采样', it.sampler])
+    if (it.size) chips.push(['尺寸', it.size])
+    body = `
+      <article class="daily-card" id="dailyCard" data-daily-id="${esc(it.id)}">
+        <div class="daily-media ${d.imageData ? '' : 'loading'}">
+          <img class="daily-img" id="dailyImg" src="${esc(imgSrc)}" alt="每日一图" referrerpolicy="no-referrer" />
+          <div class="daily-img-fail" hidden>图片加载失败 · 点「换一张」试试</div>
+          ${it.model ? `<span class="daily-model-tag">${esc(it.model)}</span>` : ''}
+        </div>
+        <div class="daily-body">
+          <div class="daily-meta">
+            <span>${it.author ? '@' + esc(it.author) : 'Civitai'}</span>
+            ${it.likes != null ? `<i>·</i><span>♥ ${fmtInt(it.likes)}</span>` : ''}
+            ${it.size ? `<i>·</i><span>${esc(it.size)}</span>` : ''}
+          </div>
+          <section class="daily-prompt">
+            <div class="dp-head"><span class="dp-label">提示词</span><button class="copy-btn" data-act="daily-copy" data-daily-copy="prompt" type="button">${ico('copy', 13)} 复制</button></div>
+            <p class="dp-text" id="dailyPrompt">${esc(it.prompt)}</p>
+          </section>
+          ${it.negativePrompt ? `<section class="daily-prompt neg">
+            <div class="dp-head"><span class="dp-label">负向提示词</span><button class="copy-btn" data-act="daily-copy" data-daily-copy="neg" type="button">${ico('copy', 13)} 复制</button></div>
+            <p class="dp-text" id="dailyNeg">${esc(it.negativePrompt)}</p>
+          </section>` : ''}
+          ${chips.length ? `<div class="daily-chips">${chips.map(([k, v]) => `<span class="daily-chip"><b>${esc(k)}</b>${esc(v)}</span>`).join('')}</div>` : ''}
+          <div class="daily-acts">
+            <button class="btn sm primary" data-act="daily-refresh" type="button">${ico('refresh', 15)} 换一张</button>
+            <button class="btn sm" data-act="daily-copy" data-daily-copy="all" type="button">${ico('copy', 15)} 复制全部</button>
+            <a class="btn sm" href="${esc(it.pageUrl)}" target="_blank" rel="noopener noreferrer">${ico('arrow', 15)} 原帖</a>
+          </div>
+        </div>
+      </article>
+      <div class="daily-foot">
+        <span>${esc(d.notice || '每天 0 点自动更新 · 点「换一张」切换候选图 · 图片来自 Civitai 公开接口')}</span>
+        ${(S.settings.civitaiKey || '').trim() ? '' : '<span class="daily-key-hint">想获得更大候选池？可在设置里填写 Civitai API 密钥。</span>'}
+      </div>`
+  } else {
+    body = `
+      <div class="empty-state">
+        <div class="empty-ico">${ico('image', 30)}</div>
+        <h3>每日一图</h3>
+        <p>每天从 Civitai 按你的常用模型挑一张带提示词的图片。点下面的按钮加载今日图片。</p>
+        <button class="btn primary" data-act="daily-retry" type="button">${ico('refresh', 16)} 加载今日图片</button>
+      </div>`
+  }
+  view.innerHTML = headHtml + body
+  const img = $('#dailyImg')
+  if (img) {
+    img.addEventListener('load', () => {
+      const media = img.closest('.daily-media')
+      if (media) media.classList.remove('loading')
+    })
+    img.addEventListener('error', () => {
+      const fallback = S.daily.item && S.daily.item.imageUrl
+      if (!img.dataset.fallbackTried && fallback && img.getAttribute('src') !== fallback) {
+        img.dataset.fallbackTried = '1'
+        img.src = fallback
+        return
+      }
+      const fail = document.querySelector('#dailyCard .daily-img-fail')
+      if (fail) fail.hidden = false
+      const media = document.querySelector('#dailyCard .daily-media')
+      if (media) media.classList.remove('loading')
+    })
+  }
+}
+
+/* ============================================================
    操作分发
    ============================================================ */
 async function handleAction(act, el, ev) {
@@ -1713,6 +2526,11 @@ async function handleAction(act, el, ev) {
       openConfirm('清空历史记录', '最近 30 条 AI 扩写记录会全部删除。', () => {
         S.hist = []; storeSet(K.hist, S.hist); renderDraft(); toast('已清空历史')
       }); break
+    case 'daily-refresh': refreshDaily(); break
+    case 'daily-retry': loadDaily({ force: true }); break
+    case 'daily-copy': await copyDailyAction(el.dataset.dailyCopy, el); break
+    case 'update-open': openUpdateSheet(); break
+    case 'update-dismiss': dismissUpdate(); break
     default: break
   }
 }
@@ -1830,6 +2648,7 @@ async function runGenerate({ onlyMoss = false } = {}) {
   }
   S.result = { ...res, onlyMoss, ts: Date.now() }
   storeSet(K.result, S.result)
+  S.animateResult = true
   S.resultFilter = onlyMoss && selectedModels().includes('moss') ? 'moss' : 'all'
   S.scroll.results = 0
   switchTab('results')
@@ -1936,8 +2755,9 @@ async function draftMossAction() {
    ============================================================ */
 function openSheet({ title, kicker = '', html = '', foot = '', tall = false, noPad = false, onOpen = null, overlayClass = '', locked = false }) {
   const t = $('#toast'); if (t) t.classList.remove('show')
-  closeSheet(true, true)
   const root = $('#sheetRoot')
+  root.innerHTML = ''
+  S.sheetOnClose = null
   root.innerHTML = `<div class="overlay ${esc(overlayClass)}" id="sheetOverlay">
     <section class="sheet ${tall ? 'tall' : ''} ${locked ? 'locked' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="sheet-grab"></div>
@@ -1958,12 +2778,28 @@ function openSheet({ title, kicker = '', html = '', foot = '', tall = false, noP
 function closeSheet(silent = false, force = false) {
   const root = $('#sheetRoot')
   if (!root || !root.innerHTML) return
+  const overlay = root.querySelector('.overlay')
   const sheet = root.querySelector('.sheet')
   if (sheet && sheet.classList.contains('locked') && !force) return
-  root.innerHTML = ''
   const cb = S.sheetOnClose
   S.sheetOnClose = null
-  if (!silent && cb) cb()
+  const finish = () => {
+    if (!overlay || !overlay.isConnected) return
+    if (root.firstElementChild !== overlay) return
+    root.innerHTML = ''
+    if (!silent && cb) cb()
+  }
+  if (!overlay || prefersReducedMotion()) { finish(); return }
+  overlay.classList.add('closing')
+  if (sheet) sheet.classList.add('closing')
+  let ended = false
+  const done = () => {
+    if (ended) return
+    ended = true
+    finish()
+  }
+  overlay.addEventListener('animationend', done, { once: true })
+  setTimeout(done, 320)
 }
 
 function openConfirm(title, text, onYes, onNo = null) {
@@ -2354,7 +3190,7 @@ function openApiSettings() {
       </div>
       <div class="section-label">关于</div>
       <div class="about-box">
-        提示词工作台 v1.2.0 · 移植自 Overstar66/prompt-workbench（MIT）<br/>
+        PickSpark v${esc(APP_VERSION)} · 移植自 Overstar66/prompt-workbench（MIT）<br/>
         离线词库 18,296 条 · 角色 3,030 · 作品 356 部 · 画风 50 张 · 纯本机运行，无账号无云端同步。<br/>
         本地规则生成与原版逐字对拍一致；不含图反推与本地模型。
       </div>
@@ -2558,13 +3394,48 @@ function openSettings() {
         </div>
       </div>
 
+      <div class="section-label">标签预览图</div>
+      <div class="set-card">
+        <div class="switch-row">
+          <div class="sr-main"><b>缓存预览图</b><span>看过的标签预览图保存在本机，之后可离线查看；关闭后每次都会重新下载，不占用缓存空间。</span></div>
+          <label class="switch"><input type="checkbox" id="swPvCache" ${S.settings.previewCache !== false ? 'checked' : ''} aria-label="缓存预览图" /><i></i></label>
+        </div>
+        <div class="set-block">
+          <div class="pv-cache-row">
+            <div class="sr-main"><b>清理预览图缓存</b><span id="pvCacheStat">正在统计…</span></div>
+            <button class="btn sm" id="btnPvClear" type="button" disabled>清理</button>
+          </div>
+          <div class="seg-wrap-note">预览图来自 Safebooru 全年龄插画站，仅在点击标签行的图片按钮时联网获取。</div>
+        </div>
+      </div>
+
+      <div class="section-label">每日一图</div>
+      <div class="set-card">
+        <div class="switch-row">
+          <div class="sr-main"><b>每日推送提醒</b><span>每天定时发一条本机通知，提醒查看今日随机图片与提示词。</span></div>
+          <label class="switch"><input type="checkbox" id="swDailyNotify" ${S.settings.dailyNotify ? 'checked' : ''} aria-label="每日推送提醒" /><i></i></label>
+        </div>
+        <div class="set-block">
+          <div class="set-block-title">推送时间</div>
+          <div class="time-row">
+            <input class="input" type="time" id="dailyTime" value="${esc(S.settings.dailyTime || '09:00')}" aria-label="推送时间" />
+            <span class="rr-foot">Android 省电策略可能让通知延迟几分钟。需在系统里允许本应用通知。</span>
+          </div>
+        </div>
+        <div class="set-block">
+          <div class="set-block-title">Civitai API 密钥（可选）</div>
+          <input class="input" type="password" id="civitaiKey" value="${esc(S.settings.civitaiKey || '')}" placeholder="粘贴 Civitai API Key" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Civitai API 密钥" />
+          <div class="seg-wrap-note">不填也能用（仅全年龄内容）；填写后候选池放宽到 Soft 级并提高接口限额。密钥只保存在本机。图片范围跟随上方「提示词模型」多选。</div>
+        </div>
+      </div>
+
       <div class="section-label">应用背景</div>
       <div class="bg-setup">
         <div class="bg-preview ${hasBg ? 'has' : ''}" id="bgPreview">
           <div class="bg-preview-img" id="bgPreviewImg" aria-hidden="true"></div>
           <div class="bg-preview-shade" id="bgPreviewShade" aria-hidden="true"></div>
           <div class="bg-preview-mock" aria-hidden="true">
-            <span class="bpm-title">提示词工作台</span>
+            <span class="bpm-title">PickSpark</span>
             <span class="bpm-row"><i></i></span>
             <span class="bpm-row short"><i></i></span>
             <span class="bpm-row"><i></i></span>
@@ -2587,15 +3458,27 @@ function openSettings() {
         ${rangeRow('dim', '压暗', '压暗背景，提升列表文字可读性', 0, 85, 1)}
       </div>
 
+      <div class="section-label">应用与更新</div>
+      <div class="set-card">
+        <div class="switch-row">
+          <div class="sr-main"><b>启动时检查更新</b><span>每次启动查询 GitHub Releases，有新版本时在词库页顶部提示。关闭后不自动检查，仍可在「关于」里手动检查。</span></div>
+          <label class="switch"><input type="checkbox" id="swCheckUpdate" ${S.settings.checkUpdate !== false ? 'checked' : ''} aria-label="启动时检查更新" /><i></i></label>
+        </div>
+      </div>
+      <button class="set-link" id="btnGoAbout" type="button">
+        <span class="sl-main"><b>关于 PickSpark</b><span>应用介绍、GitHub 仓库地址与版本信息</span></span>
+        <span class="sl-arr" aria-hidden="true">→</span>
+      </button>
+
       <div class="section-label">其他</div>
       <button class="set-link" id="btnGoApi" type="button">
         <span class="sl-main"><b>API 接入（可选）</b><span>DeepSeek / OpenAI 兼容接口，用于 AI 扩写与 MOSS 润色</span></span>
         <span class="sl-arr" aria-hidden="true">→</span>
       </button>
       <div class="about-box">
-        提示词工作台 v1.2.0 · 移植自 Overstar66/prompt-workbench（MIT）<br/>
-        离线词库 18,296 条 · 角色 3,030 · 颜色归组 160 组 · 纯本机运行，无账号无云端同步。<br/>
-        本地规则生成与原版逐字对拍一致；不含图反推与本地模型。
+        PickSpark v${esc(APP_VERSION)} · 移植自 Overstar66/prompt-workbench（MIT）<br/>
+        离线词库 18,296 条 · 角色 3,030 · 颜色归组 160 组 · 每日一图（Civitai API） · 标签预览图（Safebooru，按需联网）。<br/>
+        纯本机运行，无账号无云端同步。
       </div>
     `,
     foot: `<button class="btn" id="btnAppearReset" type="button">默认背景参数</button><button class="btn primary" id="btnAppearDone" type="button">完成</button>`,
@@ -2654,6 +3537,95 @@ function openSettings() {
           toast('已开启 NSFW 标签显示', 1300)
           openSettings()
         }, () => openSettings())
+      })
+
+      // 标签预览图：缓存开关 / 缓存统计 / 清理
+      const swPvCache = $('#swPvCache', body)
+      const pvStat = $('#pvCacheStat', body)
+      const pvClearBtn = $('#btnPvClear', body)
+      const refreshPvStat = async () => {
+        const st = await preview.cacheStats()
+        if (!pvStat || !pvStat.isConnected) return
+        if (pvStat) pvStat.textContent = st.count
+          ? `已缓存 ${st.count} 张，约 ${st.bytes >= 1048576 ? (st.bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(st.bytes / 1024)) + ' KB'}`
+          : '暂无缓存'
+        if (pvClearBtn) pvClearBtn.disabled = !st.count
+      }
+      refreshPvStat()
+      if (swPvCache) swPvCache.addEventListener('change', (e) => {
+        S.settings.previewCache = e.target.checked
+        saveSettings()
+        toast(e.target.checked ? '已开启预览图缓存' : '已关闭预览图缓存', 1300)
+      })
+      if (pvClearBtn) pvClearBtn.addEventListener('click', async () => {
+        pvClearBtn.disabled = true
+        const n = (await preview.cacheStats()).count
+        const ok = await preview.cacheClear()
+        S.pvPool.clear()
+        toast(ok ? `已清理 ${n} 张预览图缓存` : '清理失败，请重试', 1400)
+        refreshPvStat()
+      })
+
+      // 每日一图：推送开关 / 时间 / Civitai 密钥
+      const swNotify = $('#swDailyNotify', body)
+      if (swNotify) swNotify.addEventListener('change', async (e) => {
+        S.settings.dailyNotify = e.target.checked
+        saveSettings()
+        if (!S.settings.dailyNotify) {
+          await cancelDailyNotification()
+          toast('已关闭每日推送提醒', 1300)
+          return
+        }
+        const r = await syncDailyNotify({ ask: true })
+        if (r && r.reason === 'denied') {
+          S.settings.dailyNotify = false; saveSettings(); e.target.checked = false
+          toast('未获得通知权限，请在系统设置中允许通知后重试', 2200)
+        } else if (r && r.native === false) toast('已保存（系统通知仅在 Android 端生效）', 1600)
+        else if (r && r.ok) toast(`已开启：每天 ${S.settings.dailyTime} 提醒`, 1300)
+      })
+      const timeInput = $('#dailyTime', body)
+      if (timeInput) timeInput.addEventListener('change', () => {
+        const v = timeInput.value
+        if (!/^\d{2}:\d{2}$/.test(v)) { toast('时间格式不对'); timeInput.value = S.settings.dailyTime; return }
+        S.settings.dailyTime = v
+        saveSettings()
+        if (S.settings.dailyNotify) syncDailyNotify({ ask: false })
+        toast('推送时间已更新为 ' + v, 1300)
+      })
+      const keyInput = $('#civitaiKey', body)
+      if (keyInput) {
+        const saveKey = debounce(() => {
+          const v = keyInput.value.trim()
+          if (v === (S.settings.civitaiKey || '')) return
+          S.settings.civitaiKey = v
+          saveSettings()
+          toast(v ? 'Civitai 密钥已保存' : '已清除 Civitai 密钥', 1300)
+        }, 350)
+        keyInput.addEventListener('input', saveKey)
+        keyInput.addEventListener('change', saveKey)
+      }
+
+      // 启动时检查更新 / 关于
+      const swCheckUpdate = $('#swCheckUpdate', body)
+      if (swCheckUpdate) swCheckUpdate.addEventListener('change', (e) => {
+        S.settings.checkUpdate = e.target.checked
+        saveSettings()
+        if (!e.target.checked) {
+          S.update = null
+          const b = $('#updateBanner')
+          if (b) b.remove()
+          toast('已关闭启动时检查更新', 1300)
+        } else {
+          toast('已开启启动时检查更新', 1300)
+          if (S.online) checkForUpdate({ silent: true })
+        }
+      })
+      const goAbout = $('#btnGoAbout', body)
+      if (goAbout) goAbout.addEventListener('click', () => {
+        storeSet(K.appear, S.appear)
+        closeSheet(true, true)
+        S.sheetOnClose = null
+        openAbout()
       })
 
       const syncUi = () => {
@@ -2728,6 +3700,7 @@ function openSettings() {
         storeSet(K.appear, S.appear)
         if (S.tab === 'results') renderResults()
         else if (S.tab === 'library') renderLibrary()
+        else if (S.tab === 'daily') { renderDaily(); loadDaily() }
         renderDock()
       }
     },

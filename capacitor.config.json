@@ -1,6 +1,6 @@
 {
   "appId": "com.promptworkbench.app",
-  "appName": "提示词工作台",
+  "appName": "PickSpark",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
@@ -23,6 +23,9 @@
       "overlaysWebView": false,
       "style": "LIGHT",
       "backgroundColor": "#F2ECE0"
+    },
+    "LocalNotifications": {
+      "iconColor": "#0A84FF"
     }
   }
 }
