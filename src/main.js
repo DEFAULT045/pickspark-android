@@ -1,8 +1,4 @@
 import './styles.css'
-import '@fontsource/archivo-black/400.css'
-import '@fontsource/ibm-plex-mono/400.css'
-import '@fontsource/ibm-plex-mono/500.css'
-import '@fontsource/ibm-plex-mono/600.css'
 import * as core from './core.js'
 import { initStorage, storeGet, storeSet, copyText, chatCompletion } from './platform.js'
 
@@ -21,7 +17,18 @@ const K = {
   appear: 'pw_appear',
 }
 const DEFAULT_API = { url: 'https://api.deepseek.com', model: 'deepseek-chat', key: '' }
-const DEFAULT_SETTINGS = { density: 'normal', neg: 'full', polish: 'tmpl', nsfwMode: false, showNsfw: false, favTop: false }
+const DEFAULT_SETTINGS = {
+  density: 'normal', neg: 'full', polish: 'tmpl', nsfwMode: false, showNsfw: false, favTop: false,
+  theme: 'apple', colorMode: 'auto', models: null, resultNeg: true, copyScope: 'selected',
+}
+const MODEL_DEFS = [
+  { key: 'moss', name: 'MOSS 中文', desc: '中文自然语言段落，适合中文模型' },
+  { key: 'wai', name: 'WAI / NoobAI', desc: 'Illustrious 系标签串' },
+  { key: 'pony', name: 'Pony V6 XL', desc: 'score_9 前缀 + 专用负向' },
+  { key: 'anima', name: 'Animagine XL', desc: 'anime 质量前缀' },
+  { key: 'krea', name: 'Krea2', desc: '英文整句描述（CFG=1）' },
+]
+const MODEL_KEYS = MODEL_DEFS.map(m => m.key)
 // 外观设置：背景图（压缩后 dataURL）、缩放、取景位置、模糊、压暗
 const DEFAULT_APPEARANCE = { bg: '', scale: 1, x: 50, y: 50, blur: 6, dim: 50 }
 const CATS = ['全部', '角色', '外形', '服装', '动作', '道具', '场景', '自定义']
@@ -35,12 +42,13 @@ const PAGE = 60
 
 const S = {
   tab: 'library',
-  lib: [], idx: [], info: new Map(), alias: new Map(),
+  lib: [], libByEn: new Map(), idx: [], info: new Map(), alias: new Map(),
   data: { tagsData: null, extra: null, charsApp: {}, styles: [] },
   seriesMap: { roles: {}, kinds: {}, aliases: {} },
   series: null,           // 当前进入的作品名（角色分类目录钻取）
   expandedKinds: new Set(),
-  colorGroups: [], colorGroupByEn: new Map(), openGroups: new Set(),
+  cg: null,               // 颜色归组索引（color_groups.json）
+  hairColors: [], eyeColors: [],
   appear: { ...DEFAULT_APPEARANCE },
   chars: [], global: [],
   settings: { ...DEFAULT_SETTINGS },
@@ -167,25 +175,31 @@ async function boot() {
     S.global.forEach(t => { t.w = clampW(t.w || 1) })
 
     $('#bootNote').textContent = '正在装填词库…'
-    const [tagsData, extra, charsApp, styles, seriesMap] = await Promise.all([
+    const [tagsData, extra, charsApp, styles, seriesMap, colorRaw] = await Promise.all([
       fetchJson('./data/tags_cn.json'),
       fetchJson('./data/chars_extra.json'),
       fetchJson('./data/chars_app.json'),
       fetchJson('./data/styles.json'),
       fetchJson('./data/series_map.json').catch(() => ({ roles: {}, kinds: {}, aliases: {} })),
+      fetchJson('./data/color_groups.json').catch(() => null),
     ])
-    S.data = { tagsData, extra, charsApp, styles }
+    S.data = { tagsData, extra, charsApp, styles, colorRaw }
     S.seriesMap = seriesMap || { roles: {}, kinds: {}, aliases: {} }
+    applyTheme()
     rebuildLibrary()
 
     // 初次加载预计算 NSFW 词表
     core.nsfwWords(tagsData)
 
     $('#boot').remove()
-    ;['#topbar', '#issuebar', '#view', '#tabbar'].forEach(sel => { $(sel).hidden = false })
+    ;['#topbar', '#view', '#tabbar'].forEach(sel => { const el = $(sel); if (el) el.hidden = false })
     bindShell()
     updateShell()
     switchTab(S.tab, true)
+    // 首次打开：选择常用模型
+    if (!Array.isArray(S.settings.models) || !S.settings.models.length) {
+      setTimeout(() => openPrefSheet(), 120)
+    }
   } catch (e) {
     console.error(e)
     const n = $('#bootNote')
@@ -195,6 +209,7 @@ async function boot() {
 
 function rebuildLibrary() {
   S.lib = core.buildLibrary(S.data.tagsData, S.data.extra, S.data.charsApp, S.customChars)
+  S.libByEn = new Map(S.lib.map(e => [e.en || e.zh, e]))
   S.idx = core.getIdx()
   S.info = core.getInfo()
   // 作品归属（角色 → 作品）：内置角色查 series_map；自定义角色优先用其填写的「作品」字段
@@ -212,7 +227,7 @@ function rebuildLibrary() {
     else if (sub && sub !== '图反推') e.series = sAliases[sub] || sub
     else e.series = '其他'
   }
-  buildColorGroups()
+  buildColorIndex()
   const alias = new Map()
   for (const e of S.lib) {
     const k = e.en || e.zh
@@ -281,7 +296,11 @@ function bindShell() {
     if (!row || S.tab !== 'library') return
     lpFired = false
     clearTimeout(lpTimer)
-    lpTimer = setTimeout(() => { lpFired = true; openTagDetail(row.dataset.en) }, 520)
+    lpTimer = setTimeout(() => {
+      lpFired = true
+      if (row.dataset.cgRow) openGroupColorSheet(row.dataset.cgRow)
+      else openTagDetail(row.dataset.en)
+    }, 520)
   })
   const cancelLp = () => clearTimeout(lpTimer)
   view.addEventListener('pointerup', cancelLp)
@@ -290,7 +309,9 @@ function bindShell() {
   view.addEventListener('contextmenu', (e) => {
     const row = e.target.closest && e.target.closest('.tag-row')
     if (!row || S.tab !== 'library') return
-    e.preventDefault(); openTagDetail(row.dataset.en)
+    e.preventDefault()
+    if (row.dataset.cgRow) openGroupColorSheet(row.dataset.cgRow)
+    else openTagDetail(row.dataset.en)
   })
   view.addEventListener('click', (e) => { if (lpFired) { lpFired = false; e.stopPropagation(); e.preventDefault() } }, true)
 }
@@ -331,7 +352,7 @@ function onViewScroll() {
 /* ============================================================
    词库
    ============================================================ */
-/* ---------- 发色 / 瞳色：颜色组数据 ---------- */
+/* ---------- 颜色系统：发色 / 瞳色色板 + 全词库颜色归组 ---------- */
 const SWATCH = {
   // 发色 · 基础色
   black_hair: '#211C17', brown_hair: '#6B4A2F', blonde_hair: '#E3BE58', silver_hair: '#BFC3C9', white_hair: '#F4EFE2',
@@ -378,104 +399,418 @@ const SWATCH = {
   // 发色 · 紫
   lavender_hair: '#B9A3D9', violet_hair: '#6A4FB3', lilac_hair: '#C7B0E0', deep_purple_hair: '#4B2B6B', black_purple_hair: '#2B1E38',
   grey_purple_hair: '#8E8299', taro_purple_hair: '#A88FB8', light_purple_hair: '#C2A9DC', magenta_hair: '#C22B7A',
-  // 瞳色
+  // 瞳色（基础）
   black_eyes: '#211C17', brown_eyes: '#6B4A2F', blue_eyes: '#3C63C7', red_eyes: '#C1332B', green_eyes: '#3F8F52',
   yellow_eyes: '#E8C63C', purple_eyes: '#7C4BA0', pink_eyes: '#E995AE', orange_eyes: '#E08A2E', grey_eyes: '#8E8D88', aqua_eyes: '#3FB6B0',
 }
-const EYE_COLOR_RE = /^(aqua|black|blue|brown|green|grey|orange|pink|purple|red|yellow)_eyes$/
-function swatchCss(e) { return SWATCH[e.en] || '#B9B1A0' }
+const EXTRA_HAIR_HEX = {
+  rainbow_highlights: 'conic-gradient(from 40deg,#D23A20,#F2B63C,#3F8F52,#3C63C7,#7C4BA0,#E995AE,#D23A20)',
+  silver_highlights: '#C7C9CE',
+}
+// 瞳色扩展色板（顺序：基础 11 色在前）
+const EYE_PALETTE = [
+  ['blue_eyes', '#3C63C7'], ['red_eyes', '#C1332B'], ['green_eyes', '#3F8F52'], ['yellow_eyes', '#E8C63C'],
+  ['purple_eyes', '#7C4BA0'], ['brown_eyes', '#6B4A2F'], ['black_eyes', '#211C17'], ['grey_eyes', '#8E8D88'],
+  ['orange_eyes', '#E08A2E'], ['pink_eyes', '#E995AE'], ['aqua_eyes', '#3FB6B0'],
+  ['amber_eyes', '#E0A030'], ['golden_eyes', '#D9A93E'], ['silver_eyes', '#BFC3C9'], ['blood_red_eyes', '#A3182A'],
+  ['wine_red_eyes', '#722030'], ['violet_eyes', '#6A4FB3'], ['ice_blue_eyes', '#BCE0EE'], ['lake_blue_eyes', '#3E86B8'],
+  ['emerald_eyes', '#1F8A5B'], ['lemon_eyes', '#EBEA7E'], ['multicolored_eyes', '#C9A7E0'], ['grey_eyes_deep', '#6E6E6C'],
+  ['brown_eyes_deep', '#4A3223'], ['black_eyes_deep', '#14141A'], ['gradient_eyes', 'linear-gradient(135deg,#E995AE,#8FB2E3)'],
+  ['starry_sky_eyes', 'linear-gradient(135deg,#24397A,#7C4BA0)'], ['galaxy_eyes', 'linear-gradient(135deg,#2B1E38,#C22B7A)'],
+  ['rainbow_eyes', 'conic-gradient(from 40deg,#D23A20,#F2B63C,#3F8F52,#3C63C7,#7C4BA0,#E995AE,#D23A20)'],
+]
+const PATTERN_FIRST = new Set(['striped', 'plaid', 'floral', 'polka', 'checkered', 'print', 'leopard', 'zebra', 'camo', 'camouflage', 'argyle', 'houndstooth', 'dotted'])
+const HAIR_ACC_RE = /(hairband|hairband|hairclip|hair_clip|hairpin|hair_pin|hair_ornament|hair_ribbon|hair_bow|hair_flower|hair_tie|kanzashi|scrunchie)/
+const EYE_ITEM_RE = /(glasses|eyewear|monocle|eyepatch|eye_patch|eye_mask|makeup|eyeshadow|eyeliner|mascara|eyelashes|eyelash|eyebrow|bandage|scar|hat_over|covered|covering|hand_over|flower_over|v_over|eye_trail|blindfold|sunglasses)/
 
-function buildColorGroups() {
-  const hair = [], eyes = []
-  const seenH = new Set(), seenE = new Set()
-  for (const e of S.lib) {
-    if (e.cat !== '外形') continue
-    const en = e.en || ''
-    if (e.sub === '发色' && /(hair|highlights)/.test(en)) {
-      if (seenH.has(en)) continue
-      seenH.add(en); hair.push(e)
-    } else if (e.sub === '眼睛' && EYE_COLOR_RE.test(en)) {
-      if (seenE.has(en)) continue
-      seenE.add(en); eyes.push(e)
+function swatchCss(en) { return SWATCH[en] || '#B9B1A0' }
+
+function buildColorIndex() {
+  // 发色色板：SWATCH 顺序（基础 → 特殊 → 金 → 蓝 → 绿 → 红 → 棕 → 紫），名称取词库中文
+  const hair = []
+  for (const [en, hex] of Object.entries(SWATCH)) {
+    if (!en.endsWith('_hair') && !en.endsWith('_highlights')) continue
+    const e = S.libByEn.get(en)
+    if (e) hair.push({ en, zh: e.zh, hex })
+  }
+  for (const [en, hex] of Object.entries(EXTRA_HAIR_HEX)) {
+    if (hair.some(x => x.en === en)) continue
+    const e = S.libByEn.get(en)
+    if (e) hair.push({ en, zh: e.zh, hex })
+  }
+  S.hairColors = hair
+  const eye = []
+  for (const [en, hex] of EYE_PALETTE) {
+    const e = S.libByEn.get(en)
+    if (e) eye.push({ en, zh: e.zh, hex })
+  }
+  S.eyeColors = eye
+
+  const raw = S.data.colorRaw || { palette: [], extras: {}, groups: [] }
+  const byId = new Map(), byVariant = new Map(), byRep = new Map()
+  const hidden = new Set()
+  const groups = (raw.groups || []).map(g => {
+    const g2 = { ...g, count: Object.keys(g.variants || {}).length }
+    byId.set(g2.id, g2)
+    for (const [k, v] of Object.entries(g2.variants || {})) {
+      byVariant.set(v.en, { g: g2, colorKey: k, ...v })
+      hidden.add(v.en)
+    }
+    if (g2.rep) byRep.set(g2.rep, g2)
+    return g2
+  })
+  for (const c of hair) hidden.add(c.en)
+  for (const c of eye) hidden.add(c.en)
+  S.cg = {
+    groups, byId, byVariant, byRep, hidden,
+    palette: raw.palette || [], extras: raw.extras || {},
+    hairSet: new Set(hair.map(c => c.en)), eyeSet: new Set(eye.map(c => c.en)),
+  }
+}
+
+/* 判断某个普通标签的选色类型：'' | 'hair' | 'eye' | 'color' */
+function colorPromptKind(e) {
+  if (!e || e.cat === '角色') return ''
+  if (S.cg && S.cg.byRep.has(e.en)) return 'group'
+  if (e.cat === '外形' && e.sub === '发型') {
+    if (S.cg.hidden.has(e.en) || HAIR_ACC_RE.test(e.en)) return ''
+    return 'hair'
+  }
+  if (e.cat === '外形' && e.sub === '眼睛') {
+    if (S.cg.hidden.has(e.en) || EYE_ITEM_RE.test(e.en)) return ''
+    return 'eye'
+  }
+  if (e.cat === '服装' || e.cat === '道具') {
+    const first = String(e.en || '').split('_')[0]
+    if (PATTERN_FIRST.has(first)) return ''
+    return 'color'
+  }
+  return ''
+}
+
+/* ---------- 选中状态查询 ---------- */
+function allSelectedTags() {
+  const out = (S.global || []).slice()
+  for (const c of S.chars || []) for (const t of (c.tags || [])) out.push(t)
+  return out
+}
+function selectedForGroupId(cgId) {
+  return S.global.find(t => t.cg === cgId) || null
+}
+function findHairColorTag() {
+  return S.global.find(t => t.hc || (S.cg && S.cg.hairSet.has(t.en))) || null
+}
+function findEyeColorTag() {
+  return S.global.find(t => t.ec || (S.cg && S.cg.eyeSet.has(t.en))) || null
+}
+function tagRowState(e) {
+  const en = e.en || e.zh
+  if (e.cat === '角色') {
+    return { selected: S.chars.some(c => c.name === e.zh), dot: '', label: '' }
+  }
+  const dyn = S.global.find(t => t.cg === 'u:' + en)
+  const plain = S.global.some(t => t.en === en)
+  const kind = colorPromptKind(e)
+  let dot = '', label = ''
+  if (kind === 'hair') {
+    const hc = findHairColorTag()
+    if (hc) { dot = swatchCss(hc.en); label = hc.zh }
+  } else if (kind === 'eye') {
+    const ec = findEyeColorTag()
+    if (ec) { dot = swatchCss(ec.en); label = ec.zh }
+  } else if (dyn) {
+    dot = dyn.hex || '#8E8E93'; label = dyn.zh
+  }
+  return { selected: !!(plain || dyn), dot, label }
+}
+
+/* ---------- 组 / 动态色板 ---------- */
+function groupColorChoices(g) {
+  const map = g.variants || {}
+  const out = []
+  for (const c of S.cg.palette) {
+    const off = map[c.en]
+    if (off) {
+      out.push({ colorKey: c.en, en: off.en, zh: off.zh, short: c.zh, hex: c.hex })
+    } else {
+      const en = `${c.en}_${g.baseEn}`
+      const hit = S.libByEn.get(en)
+      out.push({ colorKey: c.en, en, zh: hit ? hit.zh : `${c.long}${g.zh}`, short: c.zh, hex: c.hex })
     }
   }
-  S.colorGroups = [
-    { key: 'hair', name: '发色', sub: '发色', items: hair, icon: ['#211C17', '#E3BE58', '#E995AE', '#3C63C7'] },
-    { key: 'eyes', name: '瞳色', sub: '眼睛', items: eyes, icon: ['#3C63C7', '#C1332B', '#3F8F52', '#E8C63C'] },
-  ].filter(g => g.items.length)
-  S.colorGroupByEn = new Map()
-  for (const g of S.colorGroups) for (const it of g.items) S.colorGroupByEn.set(it.en, g)
+  const seenShort = new Set(out.map(c => c.short))
+  for (const [k, v] of Object.entries(map)) {
+    if (S.cg.palette.some(p => p.en === k)) continue
+    const ex = S.cg.extras[k] || {}
+    const short = ex.zh || String(v.colorZh || '').replace(/色$/, '')
+    if (seenShort.has(short)) continue   // 同组内同色中文名（如 navy / navy_blue）只保留一项
+    seenShort.add(short)
+    out.push({ colorKey: k, en: v.en, zh: v.zh, short, hex: v.hex })
+  }
+  if (g.rep) out.push({ colorKey: '', en: g.rep, zh: g.zh, short: '不选色', hex: '', base: true })
+  return out
+}
+function tagColorChoices(e) {
+  const out = []
+  for (const c of S.cg.palette) {
+    const en = `${c.en}_${e.en}`
+    const hit = S.libByEn.get(en)
+    out.push({ colorKey: c.en, en, zh: hit ? hit.zh : `${c.long}${e.zh}`, short: c.zh, hex: c.hex })
+  }
+  out.push({ colorKey: '', en: e.en, zh: e.zh, short: '原标签', hex: '', base: true })
+  return out
 }
 
-function groupVisibleItems(g, q) {
-  const nq = norm(q)
-  const nameHit = !nq || norm(g.name).includes(nq) || norm('颜色').includes(nq)
-  return nq && !nameHit ? g.items.filter(it => norm(it.zh).includes(nq) || norm(it.en).includes(nq)) : g.items
+function matchesGroupTag(t, cgId, g) {
+  if (t.cg === cgId) return true
+  if (g) {
+    if (g.rep && t.en === g.rep) return true
+    for (const v of Object.values(g.variants || {})) if (v.en === t.en) return true
+    return false
+  }
+  if (cgId.startsWith('u:')) {
+    const base = cgId.slice(2)
+    if (t.en === base) return true
+    for (const c of S.cg.palette) if (t.en === `${c.en}_${base}`) return true
+  }
+  return false
 }
 
-function colorGroupHtml(g) {
-  const nq = norm(S.q)
-  const items = groupVisibleItems(g, S.q)
-  const open = S.openGroups.has(g.key) || !!nq
-  const selected = g.items.filter(it => S.global.some(x => x.en === it.en))
-  const chips = items.map(it => {
-    const on = S.global.some(x => x.en === it.en)
-    return `<button class="color-chip ${on ? 'on' : ''}" type="button" data-color-tag="${esc(it.en)}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(it.zh)}">
-      <span class="swatch" style="background:${swatchCss(it)}"><span class="cc-mark">${on ? '✓' : ''}</span></span>
-      <span class="cc-name">${esc(it.zh)}</span>
-    </button>`
-  }).join('')
-  return `<div class="color-group ${open ? 'open' : ''}" data-cg="${g.key}">
-    <button class="cg-head" type="button" data-cg-toggle="${g.key}" aria-expanded="${open ? 'true' : 'false'}" aria-label="${esc(g.name)}，${g.items.length} 种颜色，点击展开选择">
-      <span class="cg-ico" aria-hidden="true">${g.icon.map(c => `<i style="background:${c}"></i>`).join('')}</span>
-      <span class="cg-main"><span class="cg-title">${esc(g.name)}</span><span class="cg-sub">${g.items.length} 种颜色${selected.length ? ' · 已选 ' + selected.length : ''} · 点开选择</span></span>
-      <span class="cg-picked" aria-hidden="true">${selected.slice(0, 4).map(it => `<i style="background:${swatchCss(it)}"></i>`).join('')}</span>
-      <span class="cg-chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
-    </button>
-    <div class="cg-panel" ${open ? '' : 'inert'}><div class="cg-panel-in"><div class="cg-scroll"><div class="cg-grid">${chips || '<div class="cg-none">没有匹配的颜色</div>'}</div></div></div></div>
+function applyColorChoice(cgId, item, meta = {}) {
+  const g = S.cg.byId.get(cgId) || null
+  const prev = S.global.find(t => matchesGroupTag(t, cgId, g)) || null
+  // 再次点选同一项 → 取消该组选择
+  if (prev && prev.en === item.en) {
+    S.global = S.global.filter(t => !matchesGroupTag(t, cgId, g))
+    saveSel(); updateShell(); refreshViewRows()
+    toast('已取消选择：' + (prev.zh || item.zh), 1200)
+    return false
+  }
+  S.global = S.global.filter(t => !matchesGroupTag(t, cgId, g))
+  S.global.push({
+    zh: item.zh, en: item.en, w: 1, cg: cgId, cgc: item.colorKey || '', hex: item.hex || '', short: item.short || '',
+    cat: meta.cat || (g && g.cat) || '', sub: meta.sub || (g && g.sub) || '',
+  })
+  saveSel(); updateShell(); refreshViewRows()
+  toast('已选择：' + item.zh, 1200)
+  return true
+}
+
+/* ---------- 发色 / 瞳色附加选择（全局单选） ---------- */
+function applyHairChoice(styleEn, color, isNone) {
+  const st = S.libByEn.get(styleEn)
+  if (!st) return
+  const styleSel = S.global.some(t => t.en === styleEn)
+  const curHair = findHairColorTag()
+  const dropHair = () => { S.global = S.global.filter(t => !(t.hc || S.cg.hairSet.has(t.en))) }
+  if (isNone) {
+    if (styleSel && !curHair) {
+      S.global = S.global.filter(t => t.en !== styleEn)
+      toast('已取消选择：' + st.zh, 1100)
+    } else if (styleSel && curHair) {
+      dropHair()
+      toast('已清除发色，保留：' + st.zh, 1300)
+    } else {
+      S.global.push({ zh: st.zh, en: st.en, w: 1, cat: st.cat, sub: st.sub })
+      toast('已选择：' + st.zh, 1200)
+    }
+  } else if (styleSel && curHair && curHair.en === color.en) {
+    dropHair()
+    toast('已取消发色：' + color.zh, 1200)
+  } else {
+    dropHair()
+    if (!styleSel) S.global.push({ zh: st.zh, en: st.en, w: 1, cat: st.cat, sub: st.sub })
+    S.global.push({ zh: color.zh, en: color.en, w: 1, hc: true, cat: '外形', sub: '发色' })
+    toast(`已选择：${st.zh} + ${color.zh}`, 1400)
+  }
+  saveSel(); updateShell(); refreshViewRows()
+}
+function applyEyeChoice(styleEn, color, isNone) {
+  const st = S.libByEn.get(styleEn)
+  if (!st) return
+  const styleSel = S.global.some(t => t.en === styleEn)
+  const curEye = findEyeColorTag()
+  const dropEye = () => { S.global = S.global.filter(t => !(t.ec || S.cg.eyeSet.has(t.en))) }
+  if (isNone) {
+    if (styleSel && !curEye) {
+      S.global = S.global.filter(t => t.en !== styleEn)
+      toast('已取消选择：' + st.zh, 1100)
+    } else if (styleSel && curEye) {
+      dropEye()
+      toast('已清除瞳色，保留：' + st.zh, 1300)
+    } else {
+      S.global.push({ zh: st.zh, en: st.en, w: 1, cat: st.cat, sub: st.sub })
+      toast('已选择：' + st.zh, 1200)
+    }
+  } else if (styleSel && curEye && curEye.en === color.en) {
+    dropEye()
+    toast('已取消瞳色：' + color.zh, 1200)
+  } else {
+    dropEye()
+    if (!styleSel) S.global.push({ zh: st.zh, en: st.en, w: 1, cat: st.cat, sub: st.sub })
+    S.global.push({ zh: color.zh, en: color.en, w: 1, ec: true, cat: '外形', sub: '眼睛' })
+    toast(`已选择：${st.zh} + ${color.zh}`, 1400)
+  }
+  saveSel(); updateShell(); refreshViewRows()
+}
+
+/* ---------- 行渲染 ---------- */
+function colorGroupRowHtml(g, repEn = '') {
+  const cur = selectedForGroupId(g.id)
+  const variants = Object.values(g.variants || {})
+  const dots = variants.slice(0, 4).map(v => `<i style="background:${esc(v.hex)}"></i>`).join('')
+  const favEn = repEn || g.rep || ''
+  const fav = favEn ? S.favSet.has(favEn) : false
+  const sub = cur ? `已选：${esc(cur.zh)}` : `${g.count} 种配色 · 点选颜色`
+  return `<div class="tag-row cg-row ${cur ? 'selected' : ''}" data-cg-row="${esc(g.id)}" data-en="${favEn ? esc(favEn) : ''}" role="button" tabindex="0" aria-pressed="${cur ? 'true' : 'false'}" aria-label="${esc(g.zh)}，点击选择颜色">
+    <span class="tag-main">
+      <span class="tag-line"><span class="tag-zh">${esc(g.zh)}</span><span class="cat-badge" data-cat="${esc(catLabel(g.cat))}">${esc(catLabel(g.cat))}</span></span>
+      <span class="tag-en">${sub}</span>
+    </span>
+    <span class="tag-acts">
+      ${favEn ? `<button class="fav-btn ${fav ? 'on' : ''}" type="button" data-fav="${esc(favEn)}" aria-label="${fav ? '取消收藏' : '收藏'}">${fav ? '★' : '☆'}</button>` : ''}
+      <span class="cg-avail" aria-hidden="true">${cur && cur.hex ? `<i class="cg-cur" style="background:${esc(cur.hex)}"></i>` : `<span class="cg-stack">${dots}</span>`}<span class="cg-arrow">${ico('chev', 16)}</span></span>
+    </span>
   </div>`
 }
 
-function toggleColorGroup(key) {
-  const willOpen = !S.openGroups.has(key)
-  if (willOpen) S.openGroups.add(key); else S.openGroups.delete(key)
-  const box = $(`.color-group[data-cg="${key}"]`)
-  if (!box) return
-  box.classList.toggle('open', willOpen)
-  const head = box.querySelector('[data-cg-toggle]')
-  if (head) head.setAttribute('aria-expanded', String(willOpen))
-  const panel = box.querySelector('.cg-panel')
-  if (panel) { if (willOpen) panel.removeAttribute('inert'); else panel.setAttribute('inert', '') }
-}
-
-function toggleColorTag(en) {
-  const t = S.lib.find(e => e.en === en)
-  if (!t) return
-  if (!S.settings.showNsfw && t.nsfw) { toast('这是 NSFW 标签，先打开「显示 NSFW」'); return }
-  const i = S.global.findIndex(x => x.en === en)
-  if (i >= 0) { S.global.splice(i, 1); toast('已取消选择：' + t.zh, 1200) }
-  else { S.global.push({ zh: t.zh, en: t.en, w: 1 }); toast('已选择：' + t.zh, 1200) }
-  saveSel(); updateShell(); updateColorRowState(en)
-}
-
-function updateColorRowState(en) {
-  const g = S.colorGroupByEn.get(en)
+function refreshCgRowEl(el) {
+  const id = el.dataset.cgRow
+  const g = S.cg.byId.get(id)
   if (!g) return
-  const on = S.global.some(x => x.en === en)
-  $$('.color-chip').forEach(ch => {
-    if (ch.dataset.colorTag !== en) return
-    ch.classList.toggle('on', on)
-    ch.setAttribute('aria-pressed', String(on))
-    const mk = ch.querySelector('.cc-mark')
-    if (mk) mk.textContent = on ? '✓' : ''
+  const rep = el.dataset.en || ''
+  const tmp = document.createElement('div')
+  tmp.innerHTML = colorGroupRowHtml(g, rep)
+  el.replaceWith(tmp.firstElementChild)
+}
+function refreshViewRows() {
+  if (S.tab !== 'library') return
+  $$('#view .tag-row').forEach(row => {
+    if (row.dataset.cgRow) refreshCgRowEl(row)
+    else if (row.dataset.en) updateRowState(row.dataset.en)
   })
-  const box = $(`.color-group[data-cg="${g.key}"]`)
-  if (!box) return
-  const selected = g.items.filter(it => S.global.some(x => x.en === it.en))
-  const sub = box.querySelector('.cg-sub')
-  if (sub) sub.textContent = `${g.items.length} 种颜色${selected.length ? ' · 已选 ' + selected.length : ''} · 点开选择`
-  const picked = box.querySelector('.cg-picked')
-  if (picked) picked.innerHTML = selected.slice(0, 4).map(it => `<i style="background:${swatchCss(it)}"></i>`).join('')
+}
+
+/* ---------- 选色面板 ---------- */
+function colorSheetHtml({ sub, choices, selectedEn }) {
+  const cells = choices.map((c, i) => {
+    const on = !!c.en && c.en === selectedEn
+    const disc = c.base
+      ? `<span class="color-disc is-base">${c.short === '不选色' ? '∅' : '原'}</span>`
+      : `<span class="color-disc" style="background:${esc(c.hex)}"><span class="color-check">${on ? '✓' : ''}</span></span>`
+    return `<button class="color-cell ${on ? 'on' : ''}" type="button" data-choice="${i}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(c.zh)}">
+      ${disc}<span class="color-name">${esc(c.short || c.zh)}</span>
+    </button>`
+  }).join('')
+  return `<p class="color-lead">${esc(sub)}</p><div class="color-grid">${cells}</div>`
+}
+
+function openGroupColorSheet(groupId) {
+  const g = S.cg.byId.get(groupId)
+  if (!g) return
+  const choices = groupColorChoices(g)
+  const cur = selectedForGroupId(g.id)
+  openSheet({
+    title: `${g.zh} · 选颜色`, kicker: 'COLOR · 单选',
+    tall: true, noPad: false,
+    html: colorSheetHtml({ sub: `为「${g.zh}」选一种颜色（单选），再次点选已选颜色可取消。`, choices, selectedEn: cur ? cur.en : '' }),
+    foot: `<button class="btn primary block" data-color-done type="button">完成</button>`,
+    onOpen(body) {
+      $$('[data-choice]', body).forEach(btn => btn.addEventListener('click', () => {
+        const item = choices[+btn.dataset.choice]
+        if (!item) return
+        applyColorChoice(g.id, item, { cat: g.cat, sub: g.sub })
+        closeSheet(true, true)
+      }))
+      body.closest('.sheet').querySelector('[data-color-done]').addEventListener('click', () => closeSheet(true, true))
+      S.sheetOnClose = () => { refreshViewRows(); if (S.tab === 'selected') renderSelected() }
+    },
+  })
+}
+
+function openTagColorSheet(e) {
+  const choices = tagColorChoices(e)
+  const cur = S.global.find(t => t.cg === 'u:' + e.en) || null
+  const plain = S.global.find(t => t.en === e.en) || null
+  openSheet({
+    title: `${e.zh} · 选颜色`, kicker: 'COLOR · 单选',
+    tall: true,
+    html: colorSheetHtml({ sub: `为「${e.zh}」选一种颜色（单选）；「原标签」直接使用 ${e.en}。`, choices, selectedEn: cur ? cur.en : (plain ? e.en : '') }),
+    foot: `<button class="btn primary block" data-color-done type="button">完成</button>`,
+    onOpen(body) {
+      $$('[data-choice]', body).forEach(btn => btn.addEventListener('click', () => {
+        const item = choices[+btn.dataset.choice]
+        if (!item) return
+        applyColorChoice('u:' + e.en, item, { cat: e.cat, sub: e.sub })
+        closeSheet(true, true)
+      }))
+      body.closest('.sheet').querySelector('[data-color-done]').addEventListener('click', () => closeSheet(true, true))
+      S.sheetOnClose = () => { refreshViewRows(); if (S.tab === 'selected') renderSelected() }
+    },
+  })
+}
+
+function openHairSheet(styleEn) {
+  const st = S.libByEn.get(styleEn)
+  if (!st) return
+  const cur = findHairColorTag()
+  const styleSel = S.global.some(t => t.en === styleEn)
+  const choices = [{ en: '', base: true, short: '不加发色', zh: '不加发色' }, ...S.hairColors.map(c => ({ en: c.en, zh: c.zh, short: c.zh, hex: c.hex }))]
+  const selEn = cur && styleSel ? cur.en : ''
+  openSheet({
+    title: `${st.zh} · 选发色`, kicker: 'HAIR COLOR · 单选',
+    tall: true,
+    html: colorSheetHtml({ sub: `先点发型「${st.zh}」，再挑一个发色；输出会同时包含 ${st.en} 与发色标签（如 ${st.en}, blue_hair）。`, choices, selectedEn: selEn }),
+    foot: `<button class="btn primary block" data-color-done type="button">完成</button>`,
+    onOpen(body) {
+      $$('[data-choice]', body).forEach(btn => btn.addEventListener('click', () => {
+        const item = choices[+btn.dataset.choice]
+        if (!item) return
+        if (item.base) applyHairChoice(styleEn, null, true)
+        else applyHairChoice(styleEn, item, false)
+        closeSheet(true, true)
+      }))
+      body.closest('.sheet').querySelector('[data-color-done]').addEventListener('click', () => closeSheet(true, true))
+      S.sheetOnClose = () => { refreshViewRows(); if (S.tab === 'selected') renderSelected() }
+    },
+  })
+}
+
+function openEyeSheet(styleEn) {
+  const st = S.libByEn.get(styleEn)
+  if (!st) return
+  const cur = findEyeColorTag()
+  const styleSel = S.global.some(t => t.en === styleEn)
+  const choices = [{ en: '', base: true, short: '不加瞳色', zh: '不加瞳色' }, ...S.eyeColors.map(c => ({ en: c.en, zh: c.zh, short: c.zh, hex: c.hex }))]
+  const selEn = cur && styleSel ? cur.en : ''
+  openSheet({
+    title: `${st.zh} · 选瞳色`, kicker: 'EYE COLOR · 单选',
+    tall: true,
+    html: colorSheetHtml({ sub: `先点眼睛「${st.zh}」，再挑一个瞳色；输出会同时包含 ${st.en} 与瞳色标签（如 ${st.en}, blue_eyes）。`, choices, selectedEn: selEn }),
+    foot: `<button class="btn primary block" data-color-done type="button">完成</button>`,
+    onOpen(body) {
+      $$('[data-choice]', body).forEach(btn => btn.addEventListener('click', () => {
+        const item = choices[+btn.dataset.choice]
+        if (!item) return
+        if (item.base) applyEyeChoice(styleEn, null, true)
+        else applyEyeChoice(styleEn, item, false)
+        closeSheet(true, true)
+      }))
+      body.closest('.sheet').querySelector('[data-color-done]').addEventListener('click', () => closeSheet(true, true))
+      S.sheetOnClose = () => { refreshViewRows(); if (S.tab === 'selected') renderSelected() }
+    },
+  })
+}
+
+function routeTagClick(en) {
+  const e = S.libByEn.get(en)
+  if (!e) return
+  if (e.cat === '角色') { toggleTag(en); return }
+  const kind = colorPromptKind(e)
+  if (kind === 'hair') { openHairSheet(en); return }
+  if (kind === 'eye') { openEyeSheet(en); return }
+  if (kind === 'color') { openTagColorSheet(e); return }
+  toggleTag(en)
 }
 
 /* ---------- 角色 → 作品目录 ---------- */
@@ -640,46 +975,69 @@ function exitSeries() {
   const v = $('#view'); if (v) v.scrollTop = 0
 }
 
+function groupMatchQ(g, q) {
+  if (!q) return true
+  if (norm(g.zh).includes(q) || norm(g.en).includes(q) || norm('颜色').includes(q) || norm('配色').includes(q)) return true
+  for (const v of Object.values(g.variants || {})) {
+    if (norm(v.zh).includes(q) || norm(v.en).includes(q)) return true
+  }
+  return false
+}
+function groupInCat(g) {
+  if (S.cat !== '全部' && g.cat !== S.cat) return false
+  if (S.sub !== '全部' && g.sub !== S.sub) return false
+  return true
+}
 function computeList() {
   const q = norm(S.q)
   const seen = new Set()
   const out = []
-  const wantGroup = (g) => {
-    if (S.sub !== '全部' && S.sub !== g.sub) return false
-    if (!q) return true
-    if (norm(g.name).includes(q) || norm('颜色').includes(q)) return true
-    return g.items.some(it => norm(it.zh).includes(q) || norm(it.en).includes(q))
-  }
-  // 颜色分组固定置顶（发色在前、瞳色在后），其余标签按原顺序排在后面
-  if (S.cat === '全部' || S.cat === '外形') {
-    for (const g of S.colorGroups) {
-      if (wantGroup(g)) out.push({ __group: true, key: g.key, name: g.name, sub: g.sub, items: g.items, icon: g.icon })
-    }
+  const pushed = new Set()
+  const pushGroup = (g) => {
+    if (pushed.has(g.id)) return false
+    pushed.add(g.id)
+    if (!groupInCat(g) || !groupMatchQ(g, q)) return false
+    out.push({ __cgroup: true, group: g })
+    return true
   }
   for (const e of S.lib) {
     const key = e.en || e.zh
     if (seen.has(key)) continue
     seen.add(key)
+    // 颜色组内的官方变体（如 black_pantyhose）隐藏，由组行统一入口
+    if (S.cg.byVariant.has(key)) {
+      const v = S.cg.byVariant.get(key)
+      if (!v.g.rep) pushGroup(v.g)
+      continue
+    }
+    if (S.cg.hidden.has(key)) continue
     if (!S.settings.showNsfw && e.nsfw) continue
     const cat = e.cat || ''
     if (S.cat !== '全部' && cat !== S.cat) continue
-    if (S.colorGroupByEn.has(key)) continue
     if (S.sub !== '全部' && (e.sub || '全部') !== S.sub) continue
+    const g = S.cg.byRep.get(key)
+    if (g) {
+      if (pushGroup(g) && out[out.length - 1] && out[out.length - 1].group && out[out.length - 1].group.id === g.id) out[out.length - 1].repEntry = e
+      continue
+    }
     if (q) {
       const hay = norm(e.zh).includes(q) || norm(e.en).includes(q) || norm(e.sub).includes(q) || (S.alias.get(key) || '').includes(q)
       if (!hay) continue
     }
     out.push(e)
   }
+  for (const g of S.cg.groups) if (!g.rep) pushGroup(g)
   if (S.settings.favTop) {
-    const groups = out.filter(x => x.__group)
-    const rest = out.filter(x => !x.__group).sort((a, b) => (S.favSet.has(b.en || b.zh) ? 1 : 0) - (S.favSet.has(a.en || a.zh) ? 1 : 0))
-    return groups.concat(rest)
+    const favs = out.filter(x => !x.__cgroup && S.favSet.has(x.en || x.zh))
+    if (favs.length) {
+      const fs = new Set(favs)
+      return favs.concat(out.filter(x => !fs.has(x)))
+    }
   }
   return out
 }
 
-function entryHtml(e) { return e && e.__group ? colorGroupHtml(e) : tagRowHtml(e) }
+function entryHtml(e) { return e && e.__cgroup ? colorGroupRowHtml(e.group, e.repEntry ? e.repEntry.en : '') : tagRowHtml(e) }
 
 function catLabel(c) { return CAT_LABEL[c] || c || '其他' }
 
@@ -721,20 +1079,27 @@ function subsForCat(cat) {
 function tagRowHtml(e) {
   const role = e.cat === '角色'
   const en = e.en || e.zh
-  const selected = role ? S.chars.some(c => c.name === e.zh) : S.global.some(x => x.en === en)
+  const st = tagRowState(e)
+  const selected = st.selected
   const fav = S.favSet.has(en)
   const cat = catLabel(e.cat)
+  const kind = role ? '' : colorPromptKind(e)
   const appTxt = role && e.app ? [e.app.hair, e.app.eyes, e.app.outfit].filter(Boolean).join(' / ') : ''
-  const subTxt = [e.en || '', e.sub && e.sub !== '全部' ? e.sub : ''].filter(Boolean).join(' · ')
-  return `<div class="tag-row ${selected ? 'selected' : ''} ${role ? 'role-tag' : ''}" data-en="${esc(en)}" role="button" tabindex="0" aria-pressed="${selected}" aria-label="${esc(e.zh)}">
+  const parts = [e.en || '', e.sub && e.sub !== '全部' ? e.sub : ''].filter(Boolean).join(' · ')
+  let hint = ''
+  if (kind === 'hair') hint = '<span class="cg-hint">可配发色</span>'
+  else if (kind === 'eye') hint = '<span class="cg-hint">可配瞳色</span>'
+  else if (kind === 'color') hint = '<span class="cg-hint">可配色</span>'
+  const ind = st.dot ? `<span class="row-color-ind"><i style="background:${esc(st.dot)}"></i>${esc(st.label)}</span>` : ''
+  return `<div class="tag-row ${selected ? 'selected' : ''} ${role ? 'role-tag' : ''} ${kind ? 'has-color' : ''}" data-en="${esc(en)}" data-kind="${esc(kind)}" role="button" tabindex="0" aria-pressed="${selected}" aria-label="${esc(e.zh)}">
     <span class="tag-main">
       <span class="tag-line"><span class="tag-zh">${esc(e.zh)}</span><span class="cat-badge" data-cat="${esc(cat)}">${esc(cat)}</span></span>
-      <span class="tag-en">${esc(subTxt)}</span>
+      <span class="tag-en">${esc(parts)}${hint}${ind}</span>
       ${appTxt ? `<span class="tag-app">${esc(appTxt)}</span>` : ''}
     </span>
     <span class="tag-acts">
       <button class="fav-btn ${fav ? 'on' : ''}" type="button" data-fav="${esc(en)}" aria-label="${fav ? '取消收藏' : '收藏'}">${fav ? '★' : '☆'}</button>
-      <span class="add-mark" aria-hidden="true">${selected ? '✓' : '＋'}</span>
+      <span class="add-mark" aria-hidden="true">${selected ? '✓' : (kind ? '◐' : '＋')}</span>
     </span>
   </div>`
 }
@@ -768,7 +1133,7 @@ function renderLibrary() {
         <div class="tool-btns">
           <button class="tool-btn ${S.settings.favTop ? 'on' : ''}" data-act="toggle-fav-filter" type="button" aria-pressed="${S.settings.favTop}">★ 收藏</button>
           <button class="tool-btn" data-act="open-styles" type="button">${ico('image', 13)} 画风</button>
-          <button class="tool-btn ${S.settings.showNsfw ? 'nsfw-on' : ''}" data-act="toggle-nsfw-lib" type="button" aria-pressed="${S.settings.showNsfw}">${S.settings.showNsfw ? 'NSFW 开' : 'NSFW 隐'}</button>
+          ${S.settings.showNsfw ? '<span class="tool-flag nsfw">NSFW 已开</span>' : ''}
         </div>
       </div>
     </div>
@@ -828,8 +1193,7 @@ function renderTagList(reset = false) {
     return
   }
   const list = computeList()
-  const n = list.reduce((sum, x) => sum + (x && x.__group ? groupVisibleItems(x, S.q).length : 1), 0)
-  paintRows(list, reset, `<b>${fmtInt(n)}</b> 条结果 / 共 ${fmtInt(S.alias.size)}`)
+  paintRows(list, reset, `<b>${fmtInt(list.length)}</b> 项 / 共 ${fmtInt(S.alias.size)} 词条`)
 }
 
 function loadMoreTags() {
@@ -849,22 +1213,27 @@ function loadMoreTags() {
 
 function updateRowState(en) {
   const rows = $$('#view .tag-row')
-  const row = rows.find(r => r.dataset.en === en)
+  const row = rows.find(r => r.dataset.en === en && !r.dataset.cgRow)
   if (!row) return
-  const e = S.lib.find(x => (x.en || x.zh) === en)
+  const e = S.libByEn.get(en)
   if (!e) return
-  const role = e.cat === '角色'
-  const selected = role ? S.chars.some(c => c.name === e.zh) : S.global.some(x => x.en === en)
-  row.classList.toggle('selected', selected)
-  row.setAttribute('aria-pressed', String(selected))
+  const st = tagRowState(e)
+  row.classList.toggle('selected', st.selected)
+  row.setAttribute('aria-pressed', String(st.selected))
   const mark = row.querySelector('.add-mark')
-  if (mark) mark.textContent = selected ? '✓' : '＋'
+  if (mark) mark.textContent = st.selected ? '✓' : (colorPromptKind(e) ? '◐' : '＋')
   const fav = row.querySelector('.fav-btn')
   if (fav) {
     const on = S.favSet.has(en)
     fav.classList.toggle('on', on)
     fav.textContent = on ? '★' : '☆'
     fav.setAttribute('aria-label', on ? '取消收藏' : '收藏')
+  }
+  const tagEn = row.querySelector('.tag-en')
+  if (tagEn) {
+    const old = tagEn.querySelector('.row-color-ind')
+    if (old) old.remove()
+    if (st.dot) tagEn.insertAdjacentHTML('beforeend', `<span class="row-color-ind"><i style="background:${esc(st.dot)}"></i>${esc(st.label)}</span>`)
   }
 }
 
@@ -904,14 +1273,12 @@ $('#view').addEventListener('click', (e) => {
   if (sCard) { enterSeries(sCard.dataset.series); return }
   const sBack = t.closest('[data-series-back]')
   if (sBack) { exitSeries(); return }
-  const cg = t.closest('[data-cg-toggle]')
-  if (cg) { toggleColorGroup(cg.dataset.cgToggle); return }
-  const ct = t.closest('[data-color-tag]')
-  if (ct) { toggleColorTag(ct.dataset.colorTag); return }
+  const cgRow = t.closest('[data-cg-row]')
+  if (cgRow && S.tab === 'library') { openGroupColorSheet(cgRow.dataset.cgRow); return }
   const fav = t.closest('[data-fav]')
   if (fav && S.tab === 'library') { e.stopPropagation(); toggleFav(fav.dataset.fav); return }
   const row = t.closest('.tag-row')
-  if (row && S.tab === 'library') { toggleTag(row.dataset.en); return }
+  if (row && S.tab === 'library') { routeTagClick(row.dataset.en); return }
   const act = t.closest('[data-act]')
   if (act) { handleAction(act.dataset.act, act, e); return }
   const tabGo = t.closest('[data-go]')
@@ -923,7 +1290,7 @@ function openTagDetail(en) {
   const e = S.lib.find(x => (x.en || x.zh) === en)
   if (!e) return
   const role = e.cat === '角色'
-  const selected = role ? S.chars.some(c => c.name === e.zh) : S.global.some(x => x.en === en)
+  const selected = tagRowState(e).selected
   const fav = S.favSet.has(en)
   const app = e.app ? [['发', e.app.hair], ['瞳', e.app.eyes], ['服', e.app.outfit], ['体', e.app.body], ['胸', e.app.chest]]
     .filter(x => x[1]).map(x => `<span class="app-chip"><b>${x[0]}</b><span>${esc(x[1])}</span></span>`).join('') : ''
@@ -1133,7 +1500,7 @@ function renderDock() {
     </div>
     <button class="gen-btn" data-act="generate" type="button">
       <span>生成提示词</span>
-      <span class="gen-sub">5 套输出 <span class="gen-arr">→</span></span>
+      <span class="gen-sub">${selectedModels().length} 套输出 <span class="gen-arr">→</span></span>
     </button>`
 }
 
@@ -1163,23 +1530,50 @@ function noteClass(note) {
   return ''
 }
 
+function selectedModels() {
+  const arr = Array.isArray(S.settings.models) ? S.settings.models.filter(k => MODEL_KEYS.includes(k)) : []
+  return arr.length ? MODEL_KEYS.filter(k => arr.includes(k)) : MODEL_KEYS.slice()
+}
+function modelShortName(k) {
+  return ({ moss: 'MOSS', wai: 'WAI', pony: 'Pony', anima: 'Animagine', krea: 'Krea2' })[k] || k
+}
+function resultSummary(res) {
+  const ms = selectedModels()
+  if (res && res.onlyMoss) return ms.includes('moss') ? '仅 MOSS' : '仅 MOSS（未勾选）'
+  return ms.length === MODEL_KEYS.length ? '五套输出' : ms.map(modelShortName).join(' · ')
+}
+function visibleResultBlocks(res, ignoreFilter = false) {
+  if (!res) return []
+  const ms = selectedModels()
+  return resultBlocks(res).filter(b => {
+    if (ms.includes(b.group) === false) return false
+    if (!ignoreFilter && !S.settings.resultNeg && b.dark) return false
+    return true
+  })
+}
+
 function renderResults() {
   const view = $('#view')
   const res = S.result
   if (!res) {
     view.innerHTML = `
-      <div class="view-kicker">03 / OUTPUT</div>
+      <div class="view-head">
+        <h2 class="view-title">结果</h2>
+        <p class="view-desc">在「已选」里挑好标签或角色，点击生成，这里会出现所选模型的提示词。</p>
+      </div>
       <div class="empty-state">
-        <div class="empty-stamp">稿</div>
-        <h2>还没有排版结果</h2>
-        <p>先在「已选」里选好标签或角色，点击生成提示词，这里会出现 MOSS、WAI、Pony、Animagine、Krea2 五套输出。</p>
+        <div class="empty-ico">${ico('spark', 30)}</div>
+        <h3>还没有生成结果</h3>
+        <p>当前使用：${esc(selectedModels().map(modelShortName).join(' · '))}</p>
         <button class="btn primary" data-go="selected" type="button">去已选生成 ${ico('arrow', 16)}</button>
       </div>`
     return
   }
-  const filters = [['all', '全部'], ['moss', 'MOSS'], ['wai', 'WAI'], ['pony', 'Pony'], ['anima', 'Animagine'], ['krea', 'Krea2']]
-  const blocks = resultBlocks(res).filter(b => S.resultFilter === 'all' || b.group === S.resultFilter)
-  const blocksHtml = blocks.map((b, idx) => `
+  const ms = selectedModels()
+  const filters = [['all', '全部'], ...ms.map(k => [k, modelShortName(k)])]
+  const validFilter = S.resultFilter === 'all' || ms.includes(S.resultFilter) ? S.resultFilter : 'all'
+  const blocks = visibleResultBlocks(res).filter(b => validFilter === 'all' || b.group === validFilter)
+  const blocksHtml = blocks.length ? blocks.map((b, idx) => `
     <article class="out-block ${b.dark ? 'dark' : ''} ${b.disabled ? 'disabled' : ''}">
       <header class="out-head">
         <div class="out-head-main">
@@ -1189,24 +1583,21 @@ function renderResults() {
         <button class="copy-btn" data-copy="${b.key}" type="button">${ico('copy', 14)} 复制</button>
       </header>
       <div class="out-text ${b.serif ? 'serif' : ''}">${esc(b.text)}</div>
-    </article>`).join('')
+    </article>`).join('') : `<div class="empty-state slim"><h3>这个筛选下没有内容</h3><p>${S.settings.resultNeg ? '换个模型筛选看看' : '负向提示词已在设置里关闭'}</p></div>`
   view.innerHTML = `
-    <div class="view-kicker">03 / OUTPUT</div>
-    <div class="res-meta">
+    <div class="view-head res-meta">
       <div class="res-meta-main">
-        <h2 class="view-title">排版结果</h2>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="tag-en">${esc(dateTime(res.ts || Date.now()))} · ${res.onlyMoss ? '仅 MOSS' : '五套输出'}</span>
-          <span class="res-note ${noteClass(res.note)}">${esc(res.note || '模板拼接')}</span>
-        </div>
+        <div class="res-title-line"><h2 class="view-title">结果</h2><span class="res-mode ${S.settings.resultNeg ? '' : 'off'}">${S.settings.resultNeg ? '含负向' : '仅正向'}</span></div>
+        <p class="view-desc">${esc(resultSummary(res))}</p>
+        <div class="res-subline"><span class="res-note ${noteClass(res.note)}">${esc(res.note || '模板拼接')}</span><span class="res-time">${esc(dateTime(res.ts || Date.now()))}</span></div>
       </div>
       <div class="res-actions">
         <button class="btn xs" data-act="res-retry" type="button">${ico('refresh', 13)} 再生成</button>
-        <button class="btn xs ink" data-act="copy-all" type="button">${ico('copy', 13)} 复制全部</button>
+        <button class="btn xs primary" data-act="copy-all" type="button">${ico('copy', 13)} 复制全部</button>
       </div>
     </div>
     <div class="res-filters">
-      ${filters.map(([v, n]) => `<button class="chip mini ${S.resultFilter === v ? 'on' : ''}" data-filter="${v}" type="button">${n}</button>`).join('')}
+      ${filters.map(([v, n]) => `<button class="chip mini ${validFilter === v ? 'on' : ''}" data-filter="${v}" type="button">${n}</button>`).join('')}
     </div>
     ${blocksHtml}
   `
@@ -1294,10 +1685,6 @@ async function handleAction(act, el, ev) {
   switch (act) {
     case 'toggle-fav-filter':
       S.settings.favTop = !S.settings.favTop; saveSettings(); renderLibrary(); break
-    case 'toggle-nsfw-lib':
-      S.settings.showNsfw = !S.settings.showNsfw; saveSettings()
-      if (!S.settings.showNsfw && S.cat === '道具') { /* keep */ }
-      renderLibrary(); break
     case 'open-styles': openStyleSheet(); break
     case 'load-more': loadMoreTags(); break
     case 'new-role': openRoleSheet({ isNew: true }); break
@@ -1332,7 +1719,31 @@ async function handleAction(act, el, ev) {
 
 function saveSettings() {
   storeSet(K.settings, S.settings)
+  applyTheme()
   updateShell()
+}
+
+/* ---------- 主题：苹果风格 / 液态玻璃 · 浅色 / 深色 ---------- */
+const darkMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null
+function resolveColorMode() {
+  const m = S.settings.colorMode
+  if (m === 'light' || m === 'dark') return m
+  return darkMedia && darkMedia.matches ? 'dark' : 'light'
+}
+function applyTheme() {
+  const html = document.documentElement
+  const theme = S.settings.theme === 'liquid' ? 'liquid' : 'apple'
+  const mode = resolveColorMode()
+  html.dataset.theme = theme
+  html.dataset.mode = mode
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) {
+    const col = theme === 'liquid' ? (mode === 'dark' ? '#0B0D16' : '#E8EEF8') : (mode === 'dark' ? '#000000' : '#F2F2F7')
+    meta.setAttribute('content', col)
+  }
+}
+if (darkMedia && darkMedia.addEventListener) {
+  darkMedia.addEventListener('change', () => { if (S.settings.colorMode === 'auto') applyTheme() })
 }
 
 /* ============================================================
@@ -1373,12 +1784,25 @@ function buildGenerateReq() {
   }
 }
 
+// 动态合成的颜色标签（如 green_pantyhose）不在原词库里：生成时临时并入 lib，保证中文名与分类可被规则层查到
+function generationLib() {
+  const extra = []
+  const seen = new Set(S.lib.map(e => e.en))
+  for (const t of allSelectedTags()) {
+    if (!t || !t.en || seen.has(t.en)) continue
+    if (S.libByEn.has(t.en)) { seen.add(t.en); continue }
+    seen.add(t.en)
+    extra.push({ zh: t.zh || t.en, en: t.en, cat: t.cat || '道具', sub: t.sub || '全部', nsfw: false })
+  }
+  return extra.length ? S.lib.concat(extra) : S.lib
+}
+
 async function runGenerate({ onlyMoss = false } = {}) {
   if (!S.global.length && !S.chars.length) { toast('先选标签'); return }
   const req = buildGenerateReq()
   let res
   try {
-    res = core.prepareGenerate(JSON.parse(JSON.stringify(req)), S.lib, S.data.charsApp, S.data.tagsData).res
+    res = core.prepareGenerate(JSON.parse(JSON.stringify(req)), generationLib(), S.data.charsApp, S.data.tagsData).res
   } catch (e) {
     toast('生成失败：' + (e.message || e)); return
   }
@@ -1406,7 +1830,7 @@ async function runGenerate({ onlyMoss = false } = {}) {
   }
   S.result = { ...res, onlyMoss, ts: Date.now() }
   storeSet(K.result, S.result)
-  S.resultFilter = onlyMoss ? 'moss' : 'all'
+  S.resultFilter = onlyMoss && selectedModels().includes('moss') ? 'moss' : 'all'
   S.scroll.results = 0
   switchTab('results')
   updateShell()
@@ -1415,10 +1839,11 @@ async function runGenerate({ onlyMoss = false } = {}) {
 
 async function copyAllResult() {
   if (!S.result) return
-  const blocks = resultBlocks(S.result)
+  const all = S.settings.copyScope === 'all'
+  const blocks = all ? resultBlocks(S.result) : visibleResultBlocks(S.result)
   const text = blocks.map(b => `【${b.title}】\n${b.text}`).join('\n\n')
   const ok = await copyText(text)
-  toast(ok ? '已复制全部 10 个区块' : '复制失败，请长按文本手动复制')
+  toast(ok ? `已复制 ${blocks.length} 个区块${all ? '（全部 5 套）' : '（所选模型）'}` : '复制失败，请长按文本手动复制')
 }
 
 function parseDraftAction() {
@@ -1509,43 +1934,78 @@ async function draftMossAction() {
 /* ============================================================
    浮层
    ============================================================ */
-function openSheet({ title, kicker = '', html = '', foot = '', tall = false, noPad = false, onOpen = null, overlayClass = '' }) {
+function openSheet({ title, kicker = '', html = '', foot = '', tall = false, noPad = false, onOpen = null, overlayClass = '', locked = false }) {
   const t = $('#toast'); if (t) t.classList.remove('show')
-  closeSheet(true)
+  closeSheet(true, true)
   const root = $('#sheetRoot')
   root.innerHTML = `<div class="overlay ${esc(overlayClass)}" id="sheetOverlay">
-    <section class="sheet ${tall ? 'tall' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <section class="sheet ${tall ? 'tall' : ''} ${locked ? 'locked' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="sheet-grab"></div>
       <header class="sheet-head">
-        <div class="sh-titles"><div class="sh-kicker">${esc(kicker)}</div><h3>${esc(title)}</h3></div>
-        <button class="sheet-close" data-close type="button" aria-label="关闭">×</button>
+        <div class="sh-titles">${kicker ? `<div class="sh-kicker">${esc(kicker)}</div>` : ''}<h3>${esc(title)}</h3></div>
+        ${locked ? '' : '<button class="sheet-close" data-close type="button" aria-label="关闭">×</button>'}
       </header>
       <div class="sheet-body ${noPad ? 'no-pad' : ''}" id="sheetBody">${html}</div>
       ${foot ? `<footer class="sheet-foot">${foot}</footer>` : ''}
     </section>
   </div>`
   const overlay = $('#sheetOverlay')
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeSheet() })
-  root.querySelector('[data-close]').addEventListener('click', () => closeSheet())
+  overlay.addEventListener('click', (e) => { if (e.target === overlay && !locked) closeSheet() })
+  const closeBtn = root.querySelector('[data-close]')
+  if (closeBtn) closeBtn.addEventListener('click', () => closeSheet())
   if (onOpen) onOpen($('#sheetBody'))
 }
-function closeSheet(silent = false) {
+function closeSheet(silent = false, force = false) {
   const root = $('#sheetRoot')
   if (!root || !root.innerHTML) return
+  const sheet = root.querySelector('.sheet')
+  if (sheet && sheet.classList.contains('locked') && !force) return
   root.innerHTML = ''
   const cb = S.sheetOnClose
   S.sheetOnClose = null
   if (!silent && cb) cb()
 }
 
-function openConfirm(title, text, onYes) {
+function openConfirm(title, text, onYes, onNo = null) {
   openSheet({
     title, kicker: 'CONFIRM',
-    html: `<p style="margin:4px 0 0;font-size:14px;line-height:1.7">${esc(text)}</p>`,
+    html: `<p class="confirm-text">${esc(text)}</p>`,
     foot: `<button class="btn" data-confirm="no" type="button">取消</button><button class="btn primary" data-confirm="yes" type="button">确认</button>`,
     onOpen(body) {
-      body.parentElement.querySelector('[data-confirm="no"]').addEventListener('click', () => closeSheet())
-      body.parentElement.querySelector('[data-confirm="yes"]').addEventListener('click', () => { closeSheet(); onYes() })
+      body.parentElement.querySelector('[data-confirm="no"]').addEventListener('click', () => { closeSheet(true, true); if (onNo) onNo() })
+      body.parentElement.querySelector('[data-confirm="yes"]').addEventListener('click', () => { closeSheet(true, true); onYes() })
+    },
+  })
+}
+
+/* ---------- 首次启动：选择常用模型 ---------- */
+function openPrefSheet() {
+  const chosen = new Set(MODEL_KEYS)
+  openSheet({
+    title: '选择常用模型', kicker: 'WELCOME', locked: true,
+    html: `
+      <p class="pref-lead">第一次使用，先选一下你会用到的模型（可多选）。生成结果只显示所选模型的提示词，之后可在「设置」里随时修改。</p>
+      <div class="pref-models">
+        ${MODEL_DEFS.map(m => `<button class="pref-model on" type="button" data-pref-model="${m.key}" aria-pressed="true">
+          <span class="pm-check">${ico('check', 14)}</span>
+          <span class="pm-main"><b>${esc(m.name)}</b><span>${esc(m.desc)}</span></span>
+        </button>`).join('')}
+      </div>`,
+    foot: `<button class="btn primary block" data-pref-done type="button">开始使用</button>`,
+    onOpen(body) {
+      $$('[data-pref-model]', body).forEach(btn => btn.addEventListener('click', () => {
+        const k = btn.dataset.prefModel
+        if (chosen.has(k)) { chosen.delete(k); btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false') }
+        else { chosen.add(k); btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true') }
+      }))
+      body.parentElement.querySelector('[data-pref-done]').addEventListener('click', () => {
+        if (!chosen.size) { toast('至少选择一个模型'); return }
+        S.settings.models = MODEL_KEYS.filter(k => chosen.has(k))
+        saveSettings()
+        closeSheet(true, true)
+        S.sheetOnClose = null
+        toast('已保存模型偏好', 1300)
+      })
     },
   })
 }
@@ -1667,6 +2127,7 @@ function openPickerSheet({ charIdx = null, mode = 'tag' } = {}) {
           if (seen.has(key)) continue
           seen.add(key)
           if (isRole ? e.cat !== '角色' : e.cat === '角色') continue
+          if (!isRole && S.cg && S.cg.hidden.has(key)) continue
           if (!isRole && !S.settings.showNsfw && e.nsfw) continue
           if (nq) {
             const hay = norm(e.zh).includes(nq) || norm(e.en).includes(nq) || norm(e.sub).includes(nq) || (S.alias.get(key) || '').includes(nq)
@@ -1893,8 +2354,8 @@ function openApiSettings() {
       </div>
       <div class="section-label">关于</div>
       <div class="about-box">
-        提示词工作台 v1.1.0 · 移植自 Overstar66/prompt-workbench（MIT）<br/>
-        离线词库 18,250 条 · 角色 2,923+ · 作品 356 部 · 画风 50 张 · 纯本机运行，无账号无云端同步。<br/>
+        提示词工作台 v1.2.0 · 移植自 Overstar66/prompt-workbench（MIT）<br/>
+        离线词库 18,296 条 · 角色 3,030 · 作品 356 部 · 画风 50 张 · 纯本机运行，无账号无云端同步。<br/>
         本地规则生成与原版逐字对拍一致；不含图反推与本地模型。
       </div>
     `,
@@ -2039,17 +2500,70 @@ function openSettings() {
       <input class="range" type="range" id="ap_${k}" data-ap="${k}" min="${min}" max="${max}" step="${step}" value="${a[k]}" aria-label="${label}" />
       ${hint ? `<div class="rr-hint">${hint}</div>` : ''}
     </div>`
+  const themeNote = (v) => v === 'liquid'
+    ? '液态玻璃：半透明磨砂、流动光斑与高光描边（CSS 近似，较轻量）。'
+    : '苹果风格：iOS 分组列表、系统蓝强调色与毛玻璃导航栏。'
   openSheet({
-    title: '设置', kicker: 'SETTINGS · 外观与背景',
+    title: '设置', kicker: 'SETTINGS', tall: true,
     overlayClass: 'clear-top',
     html: `
+      <div class="section-label">外观</div>
+      <div class="set-card">
+        <div class="set-block">
+          <div class="set-block-title">界面风格</div>
+          <div class="seg" data-seg="theme">
+            ${[['apple', '苹果风格'], ['liquid', '液态玻璃']].map(([v, lb]) => `<button type="button" data-val="${v}" class="${S.settings.theme === v ? 'on' : ''}">${lb}</button>`).join('')}
+          </div>
+          <div class="seg-wrap-note" id="themeNote">${themeNote(S.settings.theme)}</div>
+        </div>
+        <div class="set-block">
+          <div class="set-block-title">显示模式</div>
+          <div class="seg" data-seg="colorMode">
+            ${[['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']].map(([v, lb]) => `<button type="button" data-val="${v}" class="${S.settings.colorMode === v ? 'on' : ''}">${lb}</button>`).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div class="section-label">提示词模型</div>
+      <div class="set-card set-models">
+        ${MODEL_DEFS.map(m => {
+          const on = selectedModels().includes(m.key)
+          return `<button class="model-row ${on ? 'on' : ''}" type="button" data-model="${m.key}" aria-pressed="${on}">
+            <span class="model-check">${ico('check', 14)}</span>
+            <span class="model-main"><b>${esc(m.name)}</b><span>${esc(m.desc)}</span></span>
+          </button>`
+        }).join('')}
+        <div class="set-foot-note">结果页只显示勾选模型的提示词，至少保留一个。</div>
+      </div>
+
+      <div class="section-label">结果呈现</div>
+      <div class="set-card">
+        <div class="switch-row">
+          <div class="sr-main"><b>显示负向提示词</b><span>关闭后每个模型只展示正向提示词。</span></div>
+          <label class="switch"><input type="checkbox" id="swResNeg" ${S.settings.resultNeg ? 'checked' : ''} aria-label="显示负向提示词" /><i></i></label>
+        </div>
+        <div class="set-block">
+          <div class="set-block-title">「复制全部」范围</div>
+          <div class="seg" data-seg="copyScope">
+            ${[['selected', '仅所选模型'], ['all', '全部 5 套']].map(([v, lb]) => `<button type="button" data-val="${v}" class="${S.settings.copyScope === v ? 'on' : ''}">${lb}</button>`).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div class="section-label">内容安全</div>
+      <div class="set-card">
+        <div class="switch-row">
+          <div class="sr-main"><b>显示 NSFW 标签</b><span>开启后词库会显示成人向标签，开启前需要确认。生成用的 NSFW 模式仍在「生成设置」里。</span></div>
+          <label class="switch"><input type="checkbox" id="swShowNsfw" ${S.settings.showNsfw ? 'checked' : ''} aria-label="显示 NSFW 标签" /><i></i></label>
+        </div>
+      </div>
+
       <div class="section-label">应用背景</div>
       <div class="bg-setup">
         <div class="bg-preview ${hasBg ? 'has' : ''}" id="bgPreview">
           <div class="bg-preview-img" id="bgPreviewImg" aria-hidden="true"></div>
           <div class="bg-preview-shade" id="bgPreviewShade" aria-hidden="true"></div>
           <div class="bg-preview-mock" aria-hidden="true">
-            <span class="bpm-kicker">PROMPT WORKBENCH</span>
             <span class="bpm-title">提示词工作台</span>
             <span class="bpm-row"><i></i></span>
             <span class="bpm-row short"><i></i></span>
@@ -2062,29 +2576,86 @@ function openSettings() {
           <button class="btn sm primary block" id="btnBgPick" type="button">${ico('image', 15)} ${hasBg ? '更换图片' : '选择图片'}</button>
           <button class="btn sm block" id="btnBgClear" type="button" ${hasBg ? '' : 'disabled'}>移除背景</button>
           <div class="rr-foot">图片只保存在本机，最长边会自动压缩到 1440px。</div>
-          <div class="bg-tip">调整下面的滑块时，预览与整个应用会实时变化；收起面板即可看到整屏效果。</div>
         </div>
       </div>
       <input type="file" id="bgFile" accept="image/*" hidden />
-      <div class="section-label">显示范围</div>
-      ${rangeRow('scale', '缩放', '放大后配合下面的位置调整取景', 1, 2.6, 0.05)}
-      ${rangeRow('x', '水平位置', '', 0, 100, 1)}
-      ${rangeRow('y', '垂直位置', '', 0, 100, 1)}
-      <div class="section-label">氛围</div>
-      ${rangeRow('blur', '模糊', '柔化背景细节，让前景文字更清楚', 0, 30, 1)}
-      ${rangeRow('dim', '压暗', '压暗背景，提升列表文字可读性', 0, 85, 1)}
+      <div class="set-card set-ranges">
+        ${rangeRow('scale', '显示范围 · 缩放', '放大后配合下面的位置调整取景', 1, 2.6, 0.05)}
+        ${rangeRow('x', '水平位置', '', 0, 100, 1)}
+        ${rangeRow('y', '垂直位置', '', 0, 100, 1)}
+        ${rangeRow('blur', '模糊', '柔化背景细节，让前景文字更清楚', 0, 30, 1)}
+        ${rangeRow('dim', '压暗', '压暗背景，提升列表文字可读性', 0, 85, 1)}
+      </div>
+
       <div class="section-label">其他</div>
       <button class="set-link" id="btnGoApi" type="button">
         <span class="sl-main"><b>API 接入（可选）</b><span>DeepSeek / OpenAI 兼容接口，用于 AI 扩写与 MOSS 润色</span></span>
         <span class="sl-arr" aria-hidden="true">→</span>
       </button>
+      <div class="about-box">
+        提示词工作台 v1.2.0 · 移植自 Overstar66/prompt-workbench（MIT）<br/>
+        离线词库 18,296 条 · 角色 3,030 · 颜色归组 160 组 · 纯本机运行，无账号无云端同步。<br/>
+        本地规则生成与原版逐字对拍一致；不含图反推与本地模型。
+      </div>
     `,
-    foot: `<button class="btn" id="btnAppearReset" type="button">默认参数</button><button class="btn primary" id="btnAppearDone" type="button">完成</button>`,
+    foot: `<button class="btn" id="btnAppearReset" type="button">默认背景参数</button><button class="btn primary" id="btnAppearDone" type="button">完成</button>`,
     onOpen(body) {
       const sheet = body.closest('.sheet')
       const box = $('#bgPreview', body), imgEl = $('#bgPreviewImg', body), shadeEl = $('#bgPreviewShade', body)
       const file = $('#bgFile', body)
       const persist = debounce(() => storeSet(K.appear, S.appear), 200)
+
+      // 分段控件（主题 / 显示模式 / 复制范围）
+      $$('.seg', body).forEach(seg => {
+        const name = seg.dataset.seg
+        seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+          seg.querySelectorAll('button').forEach(x => x.classList.remove('on'))
+          b.classList.add('on')
+          S.settings[name] = b.dataset.val
+          saveSettings()
+          if (name === 'theme') { applyTheme(); const n = $('#themeNote', body); if (n) n.textContent = themeNote(b.dataset.val) }
+          if (name === 'colorMode') applyTheme()
+        }))
+      })
+
+      // 模型多选
+      $$('[data-model]', body).forEach(btn => btn.addEventListener('click', () => {
+        const set = new Set(selectedModels())
+        const k = btn.dataset.model
+        if (set.has(k)) {
+          if (set.size <= 1) { toast('至少保留一个模型'); return }
+          set.delete(k); btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false')
+        } else {
+          set.add(k); btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true')
+        }
+        S.settings.models = MODEL_KEYS.filter(x => set.has(x))
+        saveSettings()
+      }))
+
+      $('#swResNeg', body).addEventListener('change', (e) => {
+        S.settings.resultNeg = e.target.checked
+        saveSettings()
+      })
+
+      // NSFW 显示：开启需确认
+      $('#swShowNsfw', body).addEventListener('change', (e) => {
+        const want = e.target.checked
+        e.target.checked = S.settings.showNsfw
+        if (!want) {
+          S.settings.showNsfw = false
+          saveSettings()
+          if (S.tab === 'library') renderLibrary()
+          toast('已关闭 NSFW 标签显示', 1300)
+          return
+        }
+        openConfirm('开启 NSFW 标签显示？', '词库将显示成人向 / R18 标签，请确认你已成年并接受相关内容。', () => {
+          S.settings.showNsfw = true
+          saveSettings()
+          toast('已开启 NSFW 标签显示', 1300)
+          openSettings()
+        }, () => openSettings())
+      })
+
       const syncUi = () => {
         const has = !!S.appear.bg
         box.classList.toggle('has', has)
@@ -2144,16 +2715,21 @@ function openSettings() {
         storeSet(K.appear, S.appear)
         applyAppearance()
         syncUi()
-        toast('已恢复默认参数', 1300)
+        toast('已恢复默认背景参数', 1300)
       })
       $('#btnAppearDone', sheet).addEventListener('click', () => closeSheet())
       $('#btnGoApi', body).addEventListener('click', () => {
         storeSet(K.appear, S.appear)
-        closeSheet(true)
+        closeSheet(true, true)
         S.sheetOnClose = null
         openApiSettings()
       })
-      S.sheetOnClose = () => { storeSet(K.appear, S.appear) }
+      S.sheetOnClose = () => {
+        storeSet(K.appear, S.appear)
+        if (S.tab === 'results') renderResults()
+        else if (S.tab === 'library') renderLibrary()
+        renderDock()
+      }
     },
   })
 }
