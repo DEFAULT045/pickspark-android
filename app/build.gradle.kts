@@ -13,8 +13,8 @@ android {
         applicationId = "com.pickspark.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.1.0"
+        versionCode = 15
+        versionName = "1.1.1"
     }
 
     buildTypes {

@@ -11,6 +11,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +37,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Icon
@@ -70,7 +73,7 @@ fun SelectedScreen(state: AppState) {
     Column(
         Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = nav + 206.dp)
     ) {
-        if (count == 0 && state.chars.isEmpty()) {
+        if (count == 0 && state.chars.isEmpty() && state.loraSelected.isEmpty()) {
             Text("02 / COMPOSE", color = ps.text3, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 14.dp, bottom = 10.dp))
             Column(
                 Modifier.fillMaxWidth().psCard(20.dp).padding(horizontal = 22.dp, vertical = 34.dp),
@@ -132,6 +135,53 @@ fun SelectedScreen(state: AppState) {
                 Text("!", color = if (ps.dark) Color(0xFFB340) else Color(0xFFFFB340), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(8.dp))
                 Text("检测到可能冲突：${conflicts.joinToString("；")}", color = if (ps.dark) Color(0xFFFFB340) else Color(0xFFB25000), fontSize = 12.5.sp, lineHeight = 19.sp)
+            }
+        }
+        // 已选 LoRA（单击 LoRA 卡片选中后在这里标出；生成时触发词会放在提示词最前面）
+        val selLoras = state.selectedLoras()
+        if (selLoras.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("已选 LoRA", color = ps.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    "${selLoras.size}",
+                    color = ps.text3, fontSize = 11.5.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(ps.fill).padding(horizontal = 7.dp, vertical = 1.dp),
+                )
+                Spacer(Modifier.weight(1f))
+                Text("触发词生成时置顶", color = ps.text3, fontSize = 11.5.sp)
+            }
+            selLoras.forEach { item ->
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 9.dp).psCard(16.dp).padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(30.dp).clip(CircleShape).background(Color(0x2434C759)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Check, null, tint = Color(0xFF34C759), modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(item.name, color = ps.text, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (item.trigger.isEmpty()) "未设置触发词 · 生成时跳过" else "触发词：${item.trigger}",
+                            color = if (item.trigger.isEmpty()) ps.text3 else ps.accentDeep,
+                            fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.size(28.dp).clip(CircleShape).background(ps.fill)
+                            .pressClick(scaleDown = 0.88f) { state.toggleLoraSelected(item.uri) }
+                            .semantics { contentDescription = "取消选择 LoRA：${item.name}" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Close, null, tint = ps.text2, modifier = Modifier.size(15.dp))
+                    }
+                }
             }
         }
         // 角色卡

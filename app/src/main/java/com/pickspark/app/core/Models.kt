@@ -59,6 +59,8 @@ data class GenReq(
     var nsfw: Boolean = false,
     var neg: String = "full",
     var negLevel: String = "",
+    /** 已选 LoRA 的触发词（按选择顺序，生成时放到正向提示词最前面） */
+    var loraTriggers: List<String> = emptyList(),
 )
 
 data class GenRes(

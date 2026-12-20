@@ -408,10 +408,20 @@ fun wtag(t: WeightedTag): String {
 
 fun densityLimits(name: String): Pair<Int, Int> = DENSITY_LIMITS[name.trim().lowercase()] ?: DENSITY_LIMITS.getValue("normal")
 
-fun buildPositive(chars: List<GenChar>, tags: List<WeightedTag>, quality: String = QUALITY, prefix: String = "", density: String = "normal"): String {
+fun buildPositive(
+    chars: List<GenChar>,
+    tags: List<WeightedTag>,
+    quality: String = QUALITY,
+    prefix: String = "",
+    density: String = "normal",
+    triggers: List<String> = emptyList(),
+): String {
     val (perMax, globMax) = densityLimits(density)
     val words = mutableListOf<String>()
     if (prefix.isNotEmpty()) words.add(prefix)
+    for (t in triggers) {
+        for (tag in splitLoraTrigger(t)) words.add(tag)
+    }
     words.add(quality)
     val cnt = if (chars.isNotEmpty()) chars.size else 1
     if (cnt > 1) words.add("(${cnt}girls:1.45)")
@@ -574,8 +584,9 @@ fun generate(req: GenReq): GenRes {
         chars2.add(c2)
     }
     val density = req.density.trim().lowercase()
-    var wai = buildPositive(chars2, tags, QUALITY, "", density)
-    var pony = buildPositive(chars2, tags, PONY_Q, "", density)
+    val triggers = req.loraTriggers
+    var wai = buildPositive(chars2, tags, QUALITY, "", density, triggers)
+    var pony = buildPositive(chars2, tags, PONY_Q, "", density, triggers)
     var posBlob = listOf(posBlob(req), wai.lowercase(), pony.lowercase()).joinToString(" ")
     val charCount = if (chars.isEmpty()) 1 else chars.size
     if (posBlob.contains("chibi") && charCount == 1) {
@@ -583,8 +594,11 @@ fun generate(req: GenReq): GenRes {
         if (!pony.lowercase().contains("solo")) pony += ", solo"
         posBlob += " solo"
     }
-    val anima = buildPositive(chars2, tags, ANIMA_Q, "", density)
-    val krea = try { buildKrea(chars2, tags, taglist, density) } catch (e: Exception) { "" }
+    val animaBase = buildPositive(chars2, tags, ANIMA_Q, "", density, triggers)
+    val kreaBase = try { buildKrea(chars2, tags, taglist, density) } catch (e: Exception) { "" }
+    val anima = animaBase
+    val krea = prependLoraTriggers(triggers, kreaBase)
+    val mossWithTriggers = prependLoraTriggers(triggers, moss)
     var negWai = adaptNeg(buildNeg("wai", negLvl), "wai", posBlob, nsfwOn)
     var negPony = adaptNeg(buildNeg("pony", negLvl), "pony", posBlob, nsfwOn)
     val negMoss = adaptNeg(buildNeg("moss", negLvl), "moss", posBlob, nsfwOn)
@@ -594,7 +608,7 @@ fun generate(req: GenReq): GenRes {
         if (negPony.isNotEmpty()) negPony += ", $anti"
     }
     return GenRes(
-        moss = moss, neg_moss = negMoss, neg_zh = negMoss,
+        moss = mossWithTriggers, neg_moss = negMoss, neg_zh = negMoss,
         wai = wai, neg = negWai, pony = pony, neg_pony = negPony,
         krea = krea, neg_krea = "", anima = anima,
         neg_anima = if (charCount == 1 && negWai.isNotEmpty()) "$negWai, $anti" else negWai,
@@ -1265,7 +1279,7 @@ fun prepareGenerate(req: GenReq, lib: List<TagEntry>, charsApp: Map<String, Char
     val res = generate(req2)
     try {
         val base = buildMossRule(req2.chars, lib, req2.tags)
-        if (base.isNotEmpty()) res.moss = base
+        if (base.isNotEmpty()) res.moss = prependLoraTriggers(req2.loraTriggers, base)
     } catch (e: Exception) { /* ignore */ }
     return req2 to res
 }

@@ -1,6 +1,8 @@
 package com.pickspark.app.ui
 
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -46,6 +48,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridView
@@ -95,6 +98,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -148,66 +152,73 @@ fun PickSparkRoot(state: AppState) {
                 ) {
                     CompositionLocalProvider(LocalMotionPaused provides (state.sheet != null || state.roleFocus != null)) {
                         val nav = WindowNavInset()
-                        if (!glassOn) {
+                        if (state.loraOpen) {
+                            // Lora Manager：沿用应用自定义背景（不覆盖、不虚化、不启用液态玻璃）
                             AppBackground(state)
-                            Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                                TopBar(state)
-                                TabContent(state, Modifier.weight(1f).fillMaxWidth())
-                            }
+                            LoraManagerScreen(state)
                         } else {
-                            // 液态玻璃：背景 + 主体内容录进一个共享图层，底栏 / 顶栏按钮 / Dock chips 只采样自己那一小块
-                            val density = LocalDensity.current
-                            var topBarH by remember { mutableIntStateOf(0) }
-                            val topSolid = WindowTopInset() + with(density) { topBarH.toDp() }
-                            Box(Modifier.fillMaxSize().backdropSource(appSource)) {
+                            if (!glassOn) {
                                 AppBackground(state)
                                 Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                                    Spacer(Modifier.height(with(density) { topBarH.toDp() }))
+                                    TopBar(state)
                                     TabContent(state, Modifier.weight(1f).fillMaxWidth())
                                 }
+                            } else {
+                                // 液态玻璃：背景 + 主体内容录进一个共享图层，底栏 / 顶栏按钮 / Dock chips 只采样自己那一小块
+                                val density = LocalDensity.current
+                                var topBarH by remember { mutableIntStateOf(0) }
+                                val topSolid = WindowTopInset() + with(density) { topBarH.toDp() }
+                                Box(Modifier.fillMaxSize().backdropSource(appSource)) {
+                                    AppBackground(state)
+                                    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                        Spacer(Modifier.height(with(density) { topBarH.toDp() }))
+                                        TabContent(state, Modifier.weight(1f).fillMaxWidth())
+                                    }
+                                }
+                                // 顶部渐进模糊分界：状态栏 + 顶栏整段磨砂，往下 26dp 渐隐到内容里，替代硬切边 / 分割线
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .height(topSolid + 26.dp)
+                                        .gradualBlur(
+                                            appSource, BlurEdge.TOP, strength = 18.dp, layers = 4,
+                                            tint = ps.bgSolid.copy(alpha = 0.34f), solid = topSolid,
+                                        )
+                                )
+                                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                    TopBar(state, appSource, Modifier.onSizeChanged { topBarH = it.height })
+                                }
                             }
-                            // 顶部渐进模糊分界：状态栏 + 顶栏整段磨砂，往下 26dp 渐隐到内容里，替代硬切边 / 分割线
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopCenter)
-                                    .fillMaxWidth()
-                                    .height(topSolid + 26.dp)
-                                    .gradualBlur(
-                                        appSource, BlurEdge.TOP, strength = 18.dp, layers = 4,
-                                        tint = ps.bgSolid.copy(alpha = 0.34f), solid = topSolid,
-                                    )
-                            )
-                            Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                                TopBar(state, appSource, Modifier.onSizeChanged { topBarH = it.height })
+                            // 底部渐进模糊分界：底栏区域整段磨砂，往上 26dp 渐隐到滚动内容里（仅液态玻璃开启时）
+                            if (glassOn) {
+                                val barH = nav + 72.dp
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(barH + 26.dp)
+                                        .gradualBlur(
+                                            appSource, BlurEdge.BOTTOM, strength = 12.dp, layers = 4,
+                                            tint = ps.bgSolid.copy(alpha = 0.22f), solid = barH,
+                                        )
+                                )
                             }
+                            if (state.tab == "selected") {
+                                GenDock(
+                                    state,
+                                    if (glassOn) appSource else null,
+                                    Modifier.align(Alignment.BottomCenter).padding(bottom = nav + 84.dp),
+                                )
+                            }
+                            TabBar(state, if (glassOn) appSource else null)
                         }
-                        // 底部渐进模糊分界：底栏区域整段磨砂，往上 26dp 渐隐到滚动内容里（仅液态玻璃开启时）
-                        if (glassOn) {
-                            val barH = nav + 72.dp
-                            Box(
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(barH + 26.dp)
-                                    .gradualBlur(
-                                        appSource, BlurEdge.BOTTOM, strength = 12.dp, layers = 4,
-                                        tint = ps.bgSolid.copy(alpha = 0.22f), solid = barH,
-                                    )
-                            )
-                        }
-                        if (state.tab == "selected") {
-                            GenDock(
-                                state,
-                                if (glassOn) appSource else null,
-                                Modifier.align(Alignment.BottomCenter).padding(bottom = nav + 84.dp),
-                            )
-                        }
-                        TabBar(state, if (glassOn) appSource else null)
                     }
                 }
                 SheetHost(state)
                 ToastHost(state, Modifier.align(Alignment.BottomCenter))
                 BusyHost(state)
+                LoraGuideHost(state)
                 state.roleFocus?.let { f -> RoleFocusOverlay(state, f) }
             }
             // 启动遮罩常驻最上层：动画播完、词库就绪后才淡出揭开主界面
@@ -637,12 +648,6 @@ private fun TopBar(state: AppState, glassSource: BackdropSource? = null, modifie
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 2.dp)) {
-            val dotColor = when (state.apiState) {
-                "ok" -> Color(0xFF34C759)
-                "fail" -> Color(0xFFFF453A)
-                else -> ps.text3
-            }
-            val apiText = if (state.hasApi()) (state.apiCfg.model.ifEmpty { "API" }) else "API 未配置"
             val pillShape = if (glassSource != null) {
                 Modifier.glass(
                     glassSource,
@@ -658,17 +663,45 @@ private fun TopBar(state: AppState, glassSource: BackdropSource? = null, modifie
             } else {
                 Modifier.clip(RoundedCornerShape(17.dp)).background(ps.cardBrush)
             }
-            Row(
-                Modifier
-                    .height(34.dp)
-                    .pressClick(scaleDown = 0.95f) { state.sheet = Sheet.Api }
-                    .then(pillShape)
-                    .padding(horizontal = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Dot(dotColor, 7.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(apiText, color = ps.text2, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.width(72.dp))
+            if (state.tab == "daily") {
+                val dotColor = when (state.apiState) {
+                    "ok" -> Color(0xFF34C759)
+                    "fail" -> Color(0xFFFF453A)
+                    else -> ps.text3
+                }
+                val apiText = if (state.hasApi()) (state.apiCfg.model.ifEmpty { "API" }) else "API 未配置"
+                Row(
+                    Modifier
+                        .height(34.dp)
+                        .pressClick(scaleDown = 0.95f) { state.sheet = Sheet.Api }
+                        .then(pillShape)
+                        .padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Dot(dotColor, 7.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(apiText, color = ps.text2, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.width(72.dp))
+                }
+            } else {
+                Row(
+                    Modifier
+                        .height(34.dp)
+                        .pressClick(scaleDown = 0.95f) {
+                            if (state.loraTreeUri.isNotEmpty()) {
+                                state.openLoraManager()
+                            } else {
+                                state.loraGuide = true
+                            }
+                        }
+                        .then(pillShape)
+                        .semantics { contentDescription = "打开 Lora Manager" }
+                        .padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, null, tint = ps.accent, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("LoRA", color = ps.text2, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                }
             }
             PsIconBtn(Icons.Rounded.Settings, glassSource = glassSource, onClick = { state.openSettings() })
         }

@@ -905,6 +905,7 @@ private fun AboutSheet(state: AppState) {
         AboutLink("olbyine-music", "DEFAULT045/olbyine-music · 液态玻璃 Backdrop、渐进模糊分界与物理动效参考（AGPL-3.0）") { state.openUrl("https://github.com/DEFAULT045/olbyine-music") }
         AboutLink("AndroidLiquidGlass", "Kyant0/AndroidLiquidGlass · 透镜折射 / 色散 / 高光 AGSL 着色器（Apache-2.0）") { state.openUrl("https://github.com/Kyant0/AndroidLiquidGlass") }
         AboutLink("emilkowalski/skills", "emilkowalski/skills · 动效曲线与交互规范参考（MIT）") { state.openUrl("https://github.com/emilkowalski/skills") }
+        AboutLink("Fluid-Background-Lab-YJ", "l-yanjunnn/Fluid-Background-Lab-YJ · Apple Music 流光背景（模式 A）参考（MIT）") { state.openUrl("https://github.com/l-yanjunnn/Fluid-Background-Lab-YJ") }
         SectionLabel("框架与开源库", Modifier.padding(start = 0.dp))
         AboutLink("AndroidX · Jetpack Compose", "androidx/androidx · 界面、状态与生命周期（Apache-2.0）") { state.openUrl("https://github.com/androidx/androidx") }
         AboutLink("Kotlin", "JetBrains/kotlin · 语言与编译器（Apache-2.0）") { state.openUrl("https://github.com/JetBrains/kotlin") }
@@ -932,7 +933,7 @@ private fun AboutSheet(state: AppState) {
             }
             Text(msg, color = ps.text3, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
         }
-        Text("PickSpark 最初移植自 Overstar66/prompt-workbench（MIT），现由 DEFAULT045 维护：本地规则生成与原版逐字对拍一致，用 Kotlin + Compose 重写了界面与交互，并参考 olbyine-music 的液态玻璃、AndroidLiquidGlass 的 AGSL 着色器与 emilkowalski/skills 的动效规范；不含图反推与本地模型。应用图标与启动图为原创生成，词库与画风图版权归原项目及各权利人所有。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+        Text("PickSpark 最初移植自 Overstar66/prompt-workbench（MIT），现由 DEFAULT045 维护：本地规则生成与原版逐字对拍一致，用 Kotlin + Compose 重写了界面与交互，并参考 olbyine-music 的液态玻璃、AndroidLiquidGlass 的 AGSL 着色器、emilkowalski/skills 的动效规范与 Fluid-Background-Lab-YJ 的 Apple Music 流光背景；不含图反推与本地模型。应用图标与启动图为原创生成，词库与画风图版权归原项目及各权利人所有。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
         if (state.lastCrash.isNotEmpty()) {
             SectionLabel("上次异常日志", Modifier.padding(start = 0.dp))
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ps.fill).padding(12.dp)) {

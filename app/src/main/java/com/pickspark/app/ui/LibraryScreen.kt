@@ -2,6 +2,7 @@ package com.pickspark.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -76,6 +77,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -97,22 +99,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.min
 
-/** 长按角色行触发沉浸面板所需时长 */
-const val ROLE_HOLD_MS = 1000L
+/** 角色行：按住 0.3 秒识别为长按，随后蓝条加速填充 0.5 秒；此前抬起算单击 */
+const val ROLE_HOLD_MS = 300L
+const val ROLE_FILL_MS = 500L
 
-/** 角色行按下后的去向：0 满 1 秒长按、1 移动取消、2 抬起 */
-private suspend fun AwaitPointerEventScope.rolePressOutcome(down: PointerInputChange, slop: Float): Int {
-    val r = withTimeoutOrNull(ROLE_HOLD_MS) {
-        var res: Int? = null
-        while (res == null) {
-            val event = awaitPointerEvent()
-            val c = event.changes.firstOrNull { it.id == down.id }
-            if (c == null || !c.pressed) res = 2
-            else if ((c.position - down.position).getDistance() > slop) res = 1
-        }
-        res ?: 2
+/** 角色行全局按压锁：同一时间只允许一行响应按住 / 单击 / 长按 */
+private object RolePressLock { var owner: String? = null }
+
+/** 等待手指抬起（2）或移动取消（1） */
+private suspend fun AwaitPointerEventScope.roleUpOrCancel(down: PointerInputChange, slop: Float): Int {
+    while (true) {
+        val event = awaitPointerEvent()
+        val c = event.changes.firstOrNull { it.id == down.id }
+        if (c == null || !c.pressed) return 2
+        if ((c.position - down.position).getDistance() > slop) return 1
     }
-    return r ?: 0
 }
 
 @Composable
@@ -381,26 +382,25 @@ fun TagRow(state: AppState, e: TagEntry, inCard: Boolean = true) {
     val selBorder by animateColorAsState(if (st.selected) ps.accent else ps.sepStrong, tween(PsMotion.FAST_MS, easing = PsMotion.EaseOut), label = "selBorder")
     val pvTint by animateColorAsState(if (previewOpen) ps.accent else ps.text3, tween(PsMotion.FAST_MS, easing = PsMotion.EaseOut), label = "pvTint")
 
-    // 角色行：长按 1 秒逐步变蓝触发沉浸面板；双击才加入已选（单击不响应，长按松手也不误触）；普通标签仍走单击
+    // 角色行：与 LoRA 卡片同一套防误触判定——按住 0.3 秒识别长按并加速填充 0.5 秒后打开面板；
+    // 此前抬起即单击，切换加入 / 移出已选；移动取消不响应
     val view = LocalView.current
     val holdProg = remember { Animatable(0f) }
-    var holding by remember { mutableStateOf(false) }
+    var filling by remember { mutableStateOf(false) }
     var holdDone by remember { mutableStateOf(false) }
     var rowBounds by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(state.roleFocus) {
         if (state.roleFocus == null) {
-            holding = false
+            filling = false
             holdDone = false
             holdProg.snapTo(0f)
         }
     }
-    LaunchedEffect(holding) {
-        if (holding) {
-            holdProg.animateTo(1f, tween(ROLE_HOLD_MS.toInt(), easing = LinearEasing))
-        } else if (holdDone) {
-            holdProg.snapTo(1f)
-        } else if (holdProg.value > 0f) {
-            holdProg.animateTo(0f, tween(170, easing = PsMotion.EaseOut))
+    LaunchedEffect(filling, holdDone) {
+        when {
+            filling -> holdProg.animateTo(1f, tween(ROLE_FILL_MS.toInt(), easing = Easing { it * it }))
+            holdDone -> holdProg.snapTo(1f)
+            holdProg.value > 0f -> holdProg.animateTo(0f, tween(160, easing = PsMotion.EaseOut))
         }
     }
     val rowInput: Modifier = if (role) {
@@ -408,54 +408,54 @@ fun TagRow(state: AppState, e: TagEntry, inCard: Boolean = true) {
             .pointerInput(en, role) {
                 if (!role) return@pointerInput
                 val slop = viewConfiguration.touchSlop * 1.5f
-                val dblTimeout = viewConfiguration.doubleTapTimeoutMillis
                 awaitEachGesture {
-                    var pending: PointerInputChange? = null
-                    var lastDownAt = 0L
-                    var lastDownPos = Offset.Zero
-                    while (true) {
-                        val down = pending ?: awaitFirstDown(requireUnconsumed = true)
-                        pending = null
-                        val isDouble = lastDownAt != 0L &&
-                            down.uptimeMillis - lastDownAt <= dblTimeout &&
-                            (down.position - lastDownPos).getDistance() <= slop * 2
-                        holding = true
-                        PsHaptics.tick(view)
-                        when (rolePressOutcome(down, slop)) {
-                            0 -> {
-                                // 满 1 秒：锁定展开面板；之后抬手不会触发点击
-                                holding = false
-                                holdDone = true
-                                PsHaptics.confirm(view)
-                                val b = rowBounds
-                                if (b.width > 0f && b.height > 0f && state.roleFocus == null) {
-                                    state.openRoleFocus(e, b.left, b.top, b.width, b.height)
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val owner = RolePressLock.owner
+                    if (owner != null && owner != en) {
+                        // 另一角色行正被按住：忽略这次按压，直到这根手指抬起
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id }
+                            if (ch == null || !ch.pressed) break
+                        }
+                        return@awaitEachGesture
+                    }
+                    RolePressLock.owner = en
+                    PsHaptics.tick(view)
+                    try {
+                        val early = withTimeoutOrNull(ROLE_HOLD_MS) { roleUpOrCancel(down, slop) }
+                        when {
+                            early == null -> {
+                                // 满 0.3 秒：识别为长按，蓝条加速填充 0.5 秒
+                                filling = true
+                                val during = withTimeoutOrNull(ROLE_FILL_MS) { roleUpOrCancel(down, slop) }
+                                if (during == null) {
+                                    filling = false
+                                    holdDone = true
+                                    PsHaptics.confirm(view)
+                                    val b = rowBounds
+                                    if (b.width > 0f && b.height > 0f && state.roleFocus == null) {
+                                        state.openRoleFocus(e, b.left, b.top, b.width, b.height)
+                                    }
+                                } else {
+                                    filling = false
                                 }
-                                break
                             }
-                            1 -> { holding = false; break }
-                            else -> {
-                                holding = false
-                                if (isDouble) {
-                                    lastDownAt = 0L
-                                    PsHaptics.click(view)
-                                    state.routeTagClick(en)
-                                    break
-                                }
-                                // 第一次单击：等第二击；超时作废（单击不再加入已选）
-                                lastDownAt = down.uptimeMillis
-                                lastDownPos = down.position
-                                val second = withTimeoutOrNull(dblTimeout) {
-                                    awaitFirstDown(requireUnconsumed = true)
-                                }
-                                if (second == null) break
-                                pending = second
+                            early == 2 -> {
+                                PsHaptics.click(view)
+                                state.routeTagClick(en)
                             }
                         }
+                    } finally {
+                        if (RolePressLock.owner == en) RolePressLock.owner = null
+                        if (!holdDone) filling = false
                     }
                 }
             }
-            .semantics { onClick(label = "双击加入已选") { state.routeTagClick(en); true } }
+            .semantics {
+                contentDescription = "角色：${e.zh}"
+                onClick(label = "选择") { state.routeTagClick(en); true }
+            }
     } else {
         Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.routeTagClick(en) }
     }

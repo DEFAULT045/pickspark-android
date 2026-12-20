@@ -136,7 +136,7 @@ class RoleFocusUiTest {
     }
 
     @Test
-    fun roleRowSingleClickDoesNothingDoubleClickAdds() {
+    fun roleRowSingleClickAddsUsingAntiMistouchTiming() {
         waitText("词库")
         val st = state()
         val role = rule.runOnUiThread {
@@ -149,14 +149,9 @@ class RoleFocusUiTest {
         Thread.sleep(300)
         rule.waitForIdle()
 
-        // 单击不再加入已选（也不是长按误触）
-        rule.onAllNodesWithText(role.zh, substring = true).onLast().performTouchInput { click() }
-        Thread.sleep(420)
-        rule.waitForIdle()
-        assertFalse(rule.runOnUiThread { st.chars.any { it.name == role.zh } })
-
-        // 双击才加入已选
-        rule.onAllNodesWithText(role.zh, substring = true).onLast().performTouchInput { doubleClick() }
+        // 与 LoRA 卡片相同判定：0.3 秒内抬起算单击，直接加入已选
+        rule.onNodeWithContentDescription("角色：${role.zh}")
+            .performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         assertTrue(rule.runOnUiThread { st.chars.any { it.name == role.zh } })
     }
@@ -171,6 +166,7 @@ class RoleFocusUiTest {
         waitText("DEFAULT045/olbyine-music", 8000, substring = true)
         waitText("Kyant0/AndroidLiquidGlass", 8000, substring = true)
         waitText("emilkowalski/skills", 8000, substring = true)
+        waitText("l-yanjunnn/Fluid-Background-Lab-YJ", 8000, substring = true)
         waitText("androidx/androidx", 8000, substring = true)
         waitText("coil-kt/coil", 8000, substring = true)
         waitText("robolectric/robolectric", 8000, substring = true)

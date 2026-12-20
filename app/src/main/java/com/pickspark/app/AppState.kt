@@ -39,7 +39,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
 
-const val APP_VERSION = "1.1.0"
+const val APP_VERSION = "1.1.1"
 
 /** 长按角色行后展开的沉浸面板：tags 为该角色生成时会自动补全的外观标签（带中文翻译） */
 data class RoleFocus(
@@ -183,6 +183,24 @@ class AppState(val app: Application) {
     /** 当前背景图的明暗分析结果；为空表示尚未分析或没有背景图 */
     var bgTone by mutableStateOf<BgTone?>(null)
 
+    /* ---------------- LoRA Manager ---------------- */
+    /** 已导入的本地 LoRA（来自用户选择的系统文件夹） */
+    var loras by mutableStateOf<List<LoraItem>>(emptyList())
+    /** Lora Manager 是否展示在主界面（背景仍为应用自定义背景，不覆盖） */
+    var loraOpen by mutableStateOf(false)
+    /** 用户选择的 LoRA 文件夹（SAF tree URI）；为空表示尚未完成首次引导 */
+    var loraTreeUri by mutableStateOf("")
+    var loraQuery by mutableStateOf("")
+    var loraGroup by mutableStateOf("")
+    /** 单击选中的 LoRA（按选择先后保存 URI，生成时按此顺序拼接触发词） */
+    var loraSelected by mutableStateOf<List<String>>(emptyList())
+    /** 正在编辑触发词的 LoRA URI；非 null 时展示全屏触发词界面 */
+    var loraTriggerId by mutableStateOf<String?>(null)
+    /** 首次使用引导弹窗是否展示 */
+    var loraGuide by mutableStateOf(false)
+    /** 测试替身：覆盖 Civitai 搜索（默认走真实网络） */
+    internal var loraSearchOverride: (suspend (String) -> Result<List<String>>)? = null
+
     /** 自动配色是否生效：有背景图 + 用户开启自动 + 分析结果可用 */
     val autoToneActive: Boolean
         get() = appearance.bg.isNotEmpty() && appearance.autoTone && bgTone != null
@@ -305,6 +323,12 @@ class AppState(val app: Application) {
                 previewPools = pvPersist.mapValues { PreviewPool(it.value, 0) }
             }
             customChars = runCatching { parseCustomChars(store.get("pw_custom")) }.getOrDefault(emptyList())
+            loras = runCatching { LoraCodec.itemsFromJson(store.get("pw_loras")) }.getOrDefault(emptyList())
+            loraTreeUri = runCatching { store.get("pw_lora_tree") ?: "" }.getOrDefault("")
+            val savedSel = runCatching { store.get("pw_lora_sel") ?: "" }.getOrDefault("")
+                .split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            val known = loras.map { it.uri }.toSet()
+            loraSelected = savedSel.filter { it in known }.distinct()
             lastCrash = CrashLog.read(app)
 
             bootNote = "正在装填词库…"
@@ -1179,6 +1203,7 @@ class AppState(val app: Application) {
             )
         }.toMutableList(),
         density = settings.density, nsfw = settings.nsfwMode, neg = settings.neg,
+        loraTriggers = selectedLoraTriggerTags(),
     )
 
     private fun generationLib(): List<TagEntry> {
@@ -1195,8 +1220,8 @@ class AppState(val app: Application) {
     }
 
     fun runGenerate(onlyMoss: Boolean = false) {
-        if (global.isEmpty() && chars.isEmpty()) { toast("先选标签"); return }
         val req = buildGenerateReq()
+        if (global.isEmpty() && chars.isEmpty() && req.loraTriggers.isEmpty()) { toast("先选标签"); return }
         val res = try {
             prepareGenerate(req, generationLib(), charsApp, tagsRaw).second
         } catch (e: Exception) {
@@ -1211,7 +1236,10 @@ class AppState(val app: Application) {
                     try {
                         val sys = if (settings.nsfwMode) POLISH_SYS_NSFW else POLISH_SYS_SFW
                         val ap = chat(sys, res.moss, 700, 0.6, 120000)
-                        if (ap.length > 30 && ap.trim() != res.moss.trim()) { res.moss = ap; res.note = "API润色" }
+                        if (ap.length > 30 && ap.trim() != res.moss.trim()) {
+                            res.moss = prependLoraTriggers(req.loraTriggers, ap)
+                            res.note = "API润色"
+                        }
                         else res.note = "API空 · 已用模板"
                     } catch (e: Exception) {
                         res.note = "API失败 · 已用模板：" + (e.message ?: "").take(34)
@@ -1726,6 +1754,207 @@ class AppState(val app: Application) {
         val s = sheet as? Sheet.Weight ?: return
         if (s.kind == "g") removeGlobal(s.i) else removeCharTag(s.i, s.j)
         sheet = null
+    }
+
+    /* ---------------- LoRA Manager ---------------- */
+    private fun saveLoras() { store.put("pw_loras", LoraCodec.itemsToJson(loras)) }
+    private fun saveLoraSelection() { store.put("pw_lora_sel", loraSelected.joinToString("\n")) }
+
+    /** 单击卡片：选中变绿；再次单击取消。顺序即生成时触发词的先后顺序 */
+    fun toggleLoraSelected(id: String) {
+        if (loras.none { it.uri == id }) return
+        loraSelected = if (loraSelected.contains(id)) loraSelected.filterNot { it == id } else loraSelected + id
+        saveLoraSelection()
+    }
+
+    /** 已选 LoRA 按选择顺序排列 */
+    fun selectedLoras(): List<LoraItem> {
+        if (loraSelected.isEmpty()) return emptyList()
+        val map = loras.associateBy { it.uri }
+        return loraSelected.mapNotNull { map[it] }
+    }
+
+    /** 已选 LoRA 的触发词（按选择顺序，每个触发词独立标签） */
+    fun selectedLoraTriggerTags(): List<String> {
+        val out = mutableListOf<String>()
+        val seen = HashSet<String>()
+        for (item in selectedLoras()) {
+            for (tag in splitLoraTrigger(item.trigger)) {
+                if (seen.add(tag.lowercase(Locale.ROOT))) out.add(tag)
+            }
+        }
+        return out
+    }
+
+    /** 打开 / 关闭全屏触发词设置页 */
+    fun openLoraTrigger(id: String) {
+        if (loras.none { it.uri == id }) return
+        loraTriggerId = id
+    }
+
+    fun closeLoraTrigger() { loraTriggerId = null }
+
+    /** 保存触发词（留空即清除），关闭全屏页并回到 Lora Manager */
+    fun saveLoraTrigger(id: String, text: String) {
+        val item = loras.firstOrNull { it.uri == id }
+        if (item != null) {
+            val t = normalizeLoraTrigger(text)
+            loras = loras.map { if (it.uri == id) it.copy(trigger = t) else it }
+            saveLoras()
+            toast(if (t.isEmpty()) "已清空触发词" else "已保存触发词")
+        }
+        loraTriggerId = null
+    }
+
+    /** 点击顶栏 LoRA 入口（已有文件夹时直接进入；首次引导由界面先拉起系统文件夹选择器） */
+    fun openLoraManager() {
+        loraQuery = ""
+        loraGroup = ""
+        loraOpen = true
+        refreshLoras()
+    }
+
+    fun closeLoraManager() {
+        loraTriggerId = null
+        loraOpen = false
+    }
+
+    /** 重新扫描当前文件夹；保留已有分组 / 封面。失败时保留现有列表 */
+    private fun refreshLoras() {
+        val tree = loraTreeUri
+        if (tree.isEmpty()) return
+        scope.launch {
+            val scanned = withContext(Dispatchers.IO) { scanLoraSource(app, tree) }
+            if (scanned != null && tree == loraTreeUri) {
+                loras = mergeLoraItems(scanned, loras)
+                val known = loras.map { it.uri }.toSet()
+                loraSelected = loraSelected.filter { it in known }
+                saveLoras()
+                saveLoraSelection()
+            }
+        }
+    }
+
+    /**
+     * 首次选择文件夹 / 管理器内重新选择：
+     * 扫描成功（即使没有 .safetensors）后写入缓存；openManager=true 时进入 Lora Manager。
+     */
+    fun importLoraFolder(uri: Uri, openManager: Boolean) {
+        takeLoraTreePermission(app, uri)
+        scope.launch {
+            busy = "正在读取 LoRA…" to ""
+            val scanned = withContext(Dispatchers.IO) {
+                runCatching { scanLoraTree(app, uri) }
+            }
+            busy = null
+            scanned.fold(
+                onSuccess = { list -> applyLoraScan(uri.toString(), list, openManager) },
+                onFailure = { e ->
+                    toast("无法读取该文件夹：${e.message ?: "请重新选择"}", 2600)
+                },
+            )
+        }
+    }
+
+    private fun applyLoraScan(source: String, list: List<LoraItem>, openManager: Boolean) {
+        loraTreeUri = source
+        store.put("pw_lora_tree", loraTreeUri)
+        loras = mergeLoraItems(list, loras)
+        val known = loras.map { it.uri }.toSet()
+        loraSelected = loraSelected.filter { it in known }
+        saveLoras()
+        saveLoraSelection()
+        if (openManager) {
+            loraQuery = ""
+            loraGroup = ""
+            loraOpen = true
+        }
+    }
+
+    /** 直接读取固定目录（Nightmare）：成功进入图库，目录不存在或无权限时给出提示 */
+    fun importLoraDirectory(path: String, openManager: Boolean = true) {
+        scope.launch {
+            busy = "正在读取 Nightmare 的 LoRA…" to ""
+            val scanned = withContext(Dispatchers.IO) { scanLoraSource(app, path) }
+            busy = null
+            if (scanned != null) {
+                applyLoraScan(path, scanned, openManager)
+            } else {
+                toast("没有找到 Nightmare 的 LoRA 目录，请检查权限或手动选择文件夹", 2800)
+            }
+        }
+    }
+
+    fun setLoraGroup(id: String, group: String) {
+        if (group !in LORA_GROUPS) return
+        val item = loras.firstOrNull { it.uri == id } ?: return
+        loras = loras.map { if (it.uri == id) it.copy(group = group) else it }
+        saveLoras()
+        toast("已放入「$group」")
+    }
+
+    /** 从系统相册选择封面：复制到私有目录后替换该 LoRA 预览 */
+    fun setLoraCoverFromUri(id: String, uri: Uri) {
+        val old = loras.firstOrNull { it.uri == id }?.cover.orEmpty()
+        scope.launch {
+            val path = withContext(Dispatchers.IO) { saveLoraCoverFromUri(app, id, uri) }
+            if (path == null) {
+                toast("封面读取失败，请换一张图片")
+                return@launch
+            }
+            updateLoraCover(id, path, old)
+            toast("已更新预览")
+        }
+    }
+
+    /** 从 Civitai 结果选择封面：下载图片并保存到私有目录 */
+    fun setLoraCoverFromUrl(id: String, url: String) {
+        val old = loras.firstOrNull { it.uri == id }?.cover.orEmpty()
+        scope.launch {
+            toast("正在保存封面…", 1200)
+            val bytes = withContext(Dispatchers.IO) { Net.downloadBytes(url, timeoutMs = 20000) }
+            val path = withContext(Dispatchers.IO) { saveLoraCoverFromBytes(app, id, bytes) }
+            if (path == null) {
+                toast("封面下载失败，请检查网络后重试", 2600)
+                return@launch
+            }
+            updateLoraCover(id, path, old)
+            toast("已更新预览")
+        }
+    }
+
+    private fun updateLoraCover(id: String, path: String, old: String) {
+        if (loras.none { it.uri == id }) {
+            deleteLoraCoverFile(path)
+            return
+        }
+        loras = loras.map { if (it.uri == id) it.copy(cover = path) else it }
+        saveLoras()
+        if (old.isNotEmpty() && old != path) deleteLoraCoverFile(old)
+    }
+
+    /** 删除此 LoRA：连同设备中的 .safetensors 源文件一起删除，成功后从列表移除 */
+    fun deleteLora(id: String) {
+        val item = loras.firstOrNull { it.uri == id } ?: return
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { deleteLoraSourceFile(app, item.uri) }
+            if (!ok) {
+                toast("删除失败：无法删除源文件，请检查文件夹访问权限", 3000)
+                return@launch
+            }
+            loras = loras.filterNot { it.uri == id }
+            loraSelected = loraSelected.filterNot { it == id }
+            saveLoras()
+            saveLoraSelection()
+            if (item.cover.isNotEmpty()) deleteLoraCoverFile(item.cover)
+            toast("已删除 ${item.fileName}", 2400)
+        }
+    }
+
+    suspend fun searchLoraCovers(name: String): Result<List<String>> {
+        val override = loraSearchOverride
+        if (override != null) return override(name)
+        return LoraCivitai.search(name, settings.civitaiKey)
     }
 
     fun openConfirm(title: String, text: String, onYes: () -> Unit) { sheet = Sheet.Confirm(title, text, onYes) }
