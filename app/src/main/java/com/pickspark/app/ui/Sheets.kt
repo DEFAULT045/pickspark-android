@@ -1,5 +1,7 @@
 package com.pickspark.app.ui
 
+import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,20 +22,33 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Velocity
 import com.pickspark.app.core.Appearance
+import com.pickspark.app.core.BgTone
 import com.pickspark.app.core.decodeSampledBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -67,10 +82,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Label
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
@@ -85,10 +107,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -116,22 +142,61 @@ class SheetDragState(
     val offset: Animatable<Float, AnimationVector1D>,
     val dismissThreshold: Float,
     val onDismiss: () -> Unit,
-)
+) {
+    /**
+     * 列表滚动保护（思路同 olbyine-music 的 SheetContentScrollConnection）：
+     *  - 列表已经滚动过 / 惯性回弹到顶时的余量（SideEffect）绝不会把面板拉下来；
+     *  - 只有手指按住时列表本来就在顶部、继续向下拉，多余的位移才转成面板下拉（onPostScroll 的 UserInput 余量）；
+     *  - 面板已被拉下一截时，向上推先把手势还给面板，避免列表跳一下。
+     */
+    val connection: NestedScrollConnection = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (source == NestedScrollSource.UserInput && available.y < 0f && offset.value > 0f) {
+                val d = offset.value
+                val use = maxOf(available.y, -d)
+                scope.launch { offset.snapTo((d + use).coerceAtLeast(0f)) }
+                return Offset(0f, use)
+            }
+            return Offset.Zero
+        }
+
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                scope.launch { offset.snapTo(offset.value + available.y) }
+                return Offset(0f, available.y)
+            }
+            return Offset.Zero
+        }
+
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            if (offset.value > 0f) settle(available.y)
+            return Velocity.Zero
+        }
+    }
+
+    fun settle(velocityY: Float) {
+        scope.launch {
+            if (offset.value > dismissThreshold || velocityY > 900f) {
+                onDismiss()
+            } else {
+                offset.animateTo(0f, if (velocityY > 60f) PsMotion.sheet() else PsMotion.bouncy(), initialVelocity = velocityY)
+            }
+        }
+    }
+}
 
 val LocalSheetDrag = compositionLocalOf<SheetDragState?> { null }
 
 private fun Modifier.sheetDrag(drag: SheetDragState): Modifier = this.pointerInput(drag) {
+    val tracker = VelocityTracker()
     detectVerticalDragGestures(
+        onDragStart = { tracker.resetTracking() },
         onVerticalDrag = { change, amount ->
             change.consume()
+            tracker.addPosition(change.uptimeMillis, change.position)
             drag.scope.launch { drag.offset.snapTo((drag.offset.value + amount).coerceAtLeast(0f)) }
         },
-        onDragEnd = {
-            drag.scope.launch {
-                if (drag.offset.value > drag.dismissThreshold) drag.onDismiss()
-                else drag.offset.animateTo(0f, PsMotion.bouncy())
-            }
-        },
+        onDragEnd = { drag.settle(tracker.calculateVelocity().y) },
         onDragCancel = {
             drag.scope.launch { drag.offset.animateTo(0f, PsMotion.snappy()) }
         },
@@ -226,6 +291,7 @@ fun SheetPanel(
     tall: Boolean = false,
     noPad: Boolean = false,
     locked: Boolean = false,
+    onBack: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
     foot: (@Composable RowScope.() -> Unit)? = null,
     lazyContent: (LazyListScope.() -> Unit)? = null,
@@ -240,6 +306,7 @@ fun SheetPanel(
         Modifier
             .fillMaxWidth()
             .heightIn(max = maxH)
+            .then(if (drag != null && !locked) Modifier.nestedScroll(drag.connection) else Modifier)
             .clip(shape)
             .background(ps.sheetBg)
             .clip(shape),
@@ -249,9 +316,17 @@ fun SheetPanel(
             Column(Modifier.fillMaxWidth()) {
                 Box(Modifier.padding(top = 8.dp).align(Alignment.CenterHorizontally).width(38.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(ps.text3.copy(alpha = 0.4f)))
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = if (locked) 12.dp else 10.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.Top,
+                    Modifier.fillMaxWidth().padding(start = if (onBack != null) 14.dp else 20.dp, end = 16.dp, top = if (locked) 12.dp else 10.dp, bottom = 8.dp),
+                    verticalAlignment = if (onBack != null) Alignment.CenterVertically else Alignment.Top,
                 ) {
+                    if (onBack != null) {
+                        Box(
+                            Modifier.size(34.dp).pressClick(scaleDown = 0.9f) { onBack() }.clip(CircleShape).background(ps.fill)
+                                .semantics { contentDescription = "返回" },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.ArrowBack, null, tint = ps.text2, modifier = Modifier.size(18.dp)) }
+                        Spacer(Modifier.width(10.dp))
+                    }
                     Column(Modifier.weight(1f)) {
                         if (kicker.isNotEmpty()) Text(kicker, color = ps.text3, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp, modifier = Modifier.padding(bottom = 2.dp))
                         Text(title, color = ps.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp, lineHeight = 26.sp)
@@ -786,7 +861,7 @@ private fun ApiSheet(state: AppState) {
         )
         SectionLabel("关于", Modifier.padding(start = 0.dp))
         Text(
-            "PickSpark v$APP_VERSION · 移植自 Overstar66/prompt-workbench（MIT）\n离线词库 18,296 条 · 角色 3,030 · 作品 356 部 · 画风 50 张 · 纯本机运行，无账号无云端同步。\n本地规则生成与原版逐字对拍一致；不含图反推与本地模型。",
+            "PickSpark v$APP_VERSION · 基于 Overstar66/prompt-workbench（MIT）重构 · 更多来源见「关于 PickSpark」\n离线词库 18,296 条 · 角色 3,030 · 作品 356 部 · 画风 50 张 · 纯本机运行，无账号无云端同步。\n本地规则生成与原版逐字对拍一致；不含图反推与本地模型。",
             color = ps.text3, fontSize = 11.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
         )
     }
@@ -825,11 +900,23 @@ private fun AboutSheet(state: AppState) {
             PsBtn("复制", size = 1, icon = Icons.Rounded.ContentCopy) { state.copy(APP_REPO_URL, "已复制仓库地址") }
         }
         AboutLink("版本发布与更新日志", "GitHub Releases · 安装包与历史版本") { state.openUrl("$APP_REPO_URL/releases") }
-        AboutLink("原项目 prompt-workbench", "词库、画风图与规则层的来源（MIT）") { state.openUrl("https://github.com/Overstar66/prompt-workbench") }
+        SectionLabel("来源与致谢", Modifier.padding(start = 0.dp))
+        AboutLink("prompt-workbench", "Overstar66/prompt-workbench · 词库、画风图与规则层（MIT）") { state.openUrl("https://github.com/Overstar66/prompt-workbench") }
+        AboutLink("olbyine-music", "DEFAULT045/olbyine-music · 液态玻璃 Backdrop、渐进模糊分界与物理动效参考（AGPL-3.0）") { state.openUrl("https://github.com/DEFAULT045/olbyine-music") }
+        AboutLink("AndroidLiquidGlass", "Kyant0/AndroidLiquidGlass · 透镜折射 / 色散 / 高光 AGSL 着色器（Apache-2.0）") { state.openUrl("https://github.com/Kyant0/AndroidLiquidGlass") }
+        AboutLink("emilkowalski/skills", "emilkowalski/skills · 动效曲线与交互规范参考（MIT）") { state.openUrl("https://github.com/emilkowalski/skills") }
+        SectionLabel("框架与开源库", Modifier.padding(start = 0.dp))
+        AboutLink("AndroidX · Jetpack Compose", "androidx/androidx · 界面、状态与生命周期（Apache-2.0）") { state.openUrl("https://github.com/androidx/androidx") }
+        AboutLink("Kotlin", "JetBrains/kotlin · 语言与编译器（Apache-2.0）") { state.openUrl("https://github.com/JetBrains/kotlin") }
+        AboutLink("kotlinx.coroutines", "Kotlin/kotlinx.coroutines · 协程（Apache-2.0）") { state.openUrl("https://github.com/Kotlin/kotlinx.coroutines") }
+        AboutLink("kotlinx.serialization", "Kotlin/kotlinx.serialization · JSON 序列化（Apache-2.0）") { state.openUrl("https://github.com/Kotlin/kotlinx.serialization") }
+        AboutLink("Coil", "coil-kt/coil · 图片加载与缓存（Apache-2.0）") { state.openUrl("https://github.com/coil-kt/coil") }
+        AboutLink("Robolectric", "robolectric/robolectric · 本地单元测试运行环境（MIT）") { state.openUrl("https://github.com/robolectric/robolectric") }
+        AboutLink("JUnit 4", "junit-team/junit4 · 单元测试框架（EPL-1.0）") { state.openUrl("https://github.com/junit-team/junit4") }
         SectionLabel("版本信息", Modifier.padding(start = 0.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 2.dp)) {
             AboutRow("当前版本", "v$APP_VERSION")
-            AboutRow("开源许可", "MIT")
+            AboutRow("开源许可", "MIT（第三方组件遵循各自许可）")
             AboutRow("内容", "词库 18,296 · 角色 3,030 · 作品 356 · 画风 50")
             AboutRow("联网功能", "Civitai 每日一图 · Safebooru 预览图 · 可选 AI 接口")
         }
@@ -845,7 +932,7 @@ private fun AboutSheet(state: AppState) {
             }
             Text(msg, color = ps.text3, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
         }
-        Text("PickSpark 是 Overstar66/prompt-workbench（MIT）的 Android 移植版：本地规则生成与原版逐字对拍一致，不含图反推与本地模型。应用图标与启动图为原创生成，词库与画风图版权归原项目及各权利人所有。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+        Text("PickSpark 最初移植自 Overstar66/prompt-workbench（MIT），现由 DEFAULT045 维护：本地规则生成与原版逐字对拍一致，用 Kotlin + Compose 重写了界面与交互，并参考 olbyine-music 的液态玻璃、AndroidLiquidGlass 的 AGSL 着色器与 emilkowalski/skills 的动效规范；不含图反推与本地模型。应用图标与启动图为原创生成，词库与画风图版权归原项目及各权利人所有。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
         if (state.lastCrash.isNotEmpty()) {
             SectionLabel("上次异常日志", Modifier.padding(start = 0.dp))
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ps.fill).padding(12.dp)) {
@@ -887,29 +974,180 @@ private fun AboutRow(k: String, v: String) {
 
 /* ==================== 设置 ==================== */
 
-@OptIn(ExperimentalLayoutApi::class)
+private data class SettingsCat(
+    val key: String, val title: String, val desc: String, val icon: ImageVector, val tint: Color, val summary: String,
+)
+
 @Composable
 private fun SettingsSheet(state: AppState) {
+    val page = state.settingsPage
+    val reduce = LocalReduceMotion.current
+    BackHandler(enabled = page != "root") { state.settingsPage = "root" }
+    // 手机式推入/返回转场：进入子页时子页从右侧轻滑入 + 淡入 + 微放大，旧页向左让位淡出；返回时反向
+    AnimatedContent(
+        targetState = page,
+        transitionSpec = {
+            val back = targetState == "root"
+            if (reduce) {
+                fadeIn(tween(120, easing = PsMotion.EaseOut)) togetherWith fadeOut(tween(90))
+            } else {
+                val enter = slideInHorizontally(tween(300, easing = PsMotion.EaseOut)) { w ->
+                    if (back) -(w * 0.07f).roundToInt() else (w * 0.16f).roundToInt()
+                } + fadeIn(
+                    tween(200, delayMillis = if (back) 20 else 45, easing = PsMotion.EaseOut)
+                ) + scaleIn(tween(300, easing = PsMotion.EaseOut), initialScale = 0.985f)
+                val exit = slideOutHorizontally(tween(240, easing = PsMotion.EaseInOut)) { w ->
+                    if (back) (w * 0.12f).roundToInt() else -(w * 0.05f).roundToInt()
+                } + fadeOut(tween(130, delayMillis = 15))
+                (enter togetherWith exit).using(
+                    SizeTransform(clip = false) { _, _ -> tween(300, easing = PsMotion.EaseOut) }
+                )
+            }
+        },
+        contentAlignment = Alignment.BottomCenter,
+        label = "settingsPage",
+    ) { p ->
+        when (p) {
+            "appearance" -> AppearanceSettingsPage(state)
+            "prompt" -> PromptSettingsPage(state)
+            "content" -> ContentSettingsPage(state)
+            "daily" -> DailySettingsPage(state)
+            "app" -> AppSettingsPage(state)
+            else -> SettingsRootPage(state)
+        }
+    }
+}
+
+/* 设置首页：手机式分类列表，点开进入子界面 */
+@Composable
+private fun SettingsRootPage(state: AppState) {
     val ps = Ps
     val st = state.settings
-    var dailyTime by remember(st.dailyTime) { mutableStateOf(st.dailyTime) }
-    var civitaiKey by remember { mutableStateOf(st.civitaiKey) }
-    var pvStat by remember { mutableStateOf("正在统计…") }
-    LaunchedEffect(state.previewPools) { pvStat = state.previewCacheStat() }
-
+    val modeTxt = when (st.colorMode) { "light" -> "浅色"; "dark" -> "深色"; else -> "跟随系统" }
+    val cats = listOf(
+        SettingsCat(
+            "appearance", "外观与动效", "显示模式、液态玻璃、应用背景、启动动画",
+            Icons.Rounded.Palette, Color(0xFF007AFF),
+            "$modeTxt · 液态玻璃${if (st.glass) "开" else "关"} · 启动动画${if (st.bootAnim) "开" else "关"}",
+        ),
+        SettingsCat(
+            "prompt", "提示词与模型", "模型输出、负向提示词、复制范围",
+            Icons.Rounded.Tune, Color(0xFFFF9500),
+            "已选 ${state.selectedModels().size} 套模型 · ${if (st.resultNeg) "显示负向提示词" else "仅正向提示词"}",
+        ),
+        SettingsCat(
+            "content", "标签与内容", "NSFW 标签显示、标签预览图缓存",
+            Icons.Rounded.Label, Color(0xFF34C759),
+            "NSFW ${if (st.showNsfw) "已开启" else "已隐藏"} · 预览图缓存${if (st.previewCache) "开" else "关"}",
+        ),
+        SettingsCat(
+            "daily", "每日一图", "每日推送提醒、推送时间、Civitai 密钥",
+            Icons.Rounded.Notifications, Color(0xFFFF375F),
+            if (st.dailyNotify) "每天 ${st.dailyTime} 提醒" else "推送提醒已关闭",
+        ),
+        SettingsCat(
+            "app", "应用与更新", "启动检查更新、关于 PickSpark、API 接入",
+            Icons.Rounded.Settings, Color(0xFF8E8E93),
+            "v$APP_VERSION · 启动检查更新${if (st.checkUpdate) "开" else "关"}",
+        ),
+    )
     SheetPanel(
-        state, title = "设置", kicker = "SETTINGS", tall = true, onClose = { state.sheet = null },
+        state, title = "设置", kicker = "SETTINGS", tall = true,
+        onClose = { state.sheet = null },
         foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
     ) {
-        SectionLabel("外观", Modifier.padding(top = 0.dp, start = 0.dp))
+        Text("按分类进入子界面，逐项调整。", color = ps.text3, fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+        Column(Modifier.fillMaxWidth().psCard(16.dp).clip(RoundedCornerShape(16.dp))) {
+            cats.forEachIndexed { i, c ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.settingsPage = c.key }
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(c.tint.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(c.icon, null, tint = c.tint, modifier = Modifier.size(19.dp)) }
+                    Spacer(Modifier.width(11.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(c.title, color = ps.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(c.desc, color = ps.text3, fontSize = 11.5.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 1.dp))
+                        Text(
+                            c.summary, color = c.tint, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Rounded.ChevronRight, null, tint = ps.text3, modifier = Modifier.size(18.dp))
+                }
+                if (i != cats.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 57.dp).height(0.5.dp).background(ps.sep))
+            }
+        }
+        Text(
+            "PickSpark v$APP_VERSION · 基于 Overstar66/prompt-workbench（MIT）重构 · 更多来源见「关于 PickSpark」\n离线词库 18,296 条 · 角色 3,030 · 每日一图（Civitai API） · 标签预览图（Safebooru，按需联网）。\n纯本机运行，无账号无云端同步。",
+            color = ps.text3, fontSize = 11.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp),
+        )
+    }
+}
+
+@Composable
+private fun AppearanceSettingsPage(state: AppState) {
+    val ps = Ps
+    val st = state.settings
+    SheetPanel(
+        state, title = "外观与动效", kicker = "APPEARANCE & MOTION", tall = true,
+        onBack = { state.settingsPage = "root" },
+        onClose = { state.sheet = null },
+        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
+    ) {
+        SectionLabel("显示", Modifier.padding(top = 0.dp, start = 0.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 12.dp)) {
             Text("显示模式", color = ps.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
             SegRow(listOf("auto" to "跟随系统", "light" to "浅色", "dark" to "深色"), st.colorMode) { state.updateSettings(st.copy(colorMode = it)) }
+            val autoDark = state.autoDark
+            if (autoDark != null) {
+                Text(
+                    "已开启「背景自动配色」：当前按背景图自动使用${if (autoDark) "深色界面" else "浅色界面"}；关闭自动配色后此处显示模式生效。",
+                    color = ps.text3, fontSize = 11.5.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            Box(Modifier.fillMaxWidth().padding(top = 2.dp).height(0.5.dp).background(ps.sep))
+            SettingSwitchRow(
+                "液态玻璃",
+                if (Build.VERSION.SDK_INT >= 31) "底部导航、顶栏按钮与生成 Dock 使用实时背景模糊、边缘折射与高光，顶栏与底栏用渐进模糊分界；只作用于小面积控件，关闭后回到苹果风格。"
+                else "当前系统低于 Android 12，无法实时模糊，开启后会回退为半透明磨砂。",
+                st.glass,
+            ) { state.updateSettings(st.copy(glass = it)) }
         }
 
         BackgroundSettings(state)
 
-        SectionLabel("提示词模型")
+        SectionLabel("启动与动效")
+        Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 4.dp)) {
+            SettingSwitchRow(
+                "启动动画",
+                "启动时播放约 2 秒的 PickSpark 逐字入场与小跳收尾；关闭后直接进入主界面并开始加载，不播放入场动画。",
+                st.bootAnim,
+            ) { on ->
+                state.updateSettings(state.settings.copy(bootAnim = on))
+                state.toast(if (on) "已开启启动动画，下次启动生效" else "已关闭启动动画，下次启动生效", 1500)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PromptSettingsPage(state: AppState) {
+    val ps = Ps
+    val st = state.settings
+    SheetPanel(
+        state, title = "提示词与模型", kicker = "PROMPT & MODELS", tall = true,
+        onBack = { state.settingsPage = "root" },
+        onClose = { state.sheet = null },
+        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
+    ) {
+        SectionLabel("提示词模型", Modifier.padding(top = 0.dp, start = 0.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).clip(RoundedCornerShape(16.dp))) {
             MODEL_DEFS.forEachIndexed { idx, m ->
                 val on = state.selectedModels().contains(m.key)
@@ -949,8 +1187,22 @@ private fun SettingsSheet(state: AppState) {
                 SegRow(listOf("selected" to "仅所选模型", "all" to "全部 5 套"), st.copyScope) { state.updateSettings(st.copy(copyScope = it)) }
             }
         }
+    }
+}
 
-        SectionLabel("内容安全")
+@Composable
+private fun ContentSettingsPage(state: AppState) {
+    val ps = Ps
+    val st = state.settings
+    var pvStat by remember { mutableStateOf("正在统计…") }
+    LaunchedEffect(state.previewPools) { pvStat = state.previewCacheStat() }
+    SheetPanel(
+        state, title = "标签与内容", kicker = "TAGS & CONTENT", tall = true,
+        onBack = { state.settingsPage = "root" },
+        onClose = { state.sheet = null },
+        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
+    ) {
+        SectionLabel("内容安全", Modifier.padding(top = 0.dp, start = 0.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 4.dp)) {
             SettingSwitchRow("显示 NSFW 标签", "开启后词库会显示成人向标签，开启前需要确认。生成用的 NSFW 模式仍在「生成设置」里。", st.showNsfw) { want ->
                 if (want) {
@@ -983,8 +1235,22 @@ private fun SettingsSheet(state: AppState) {
             }
             Text("预览图来自 Safebooru 全年龄插画站，仅在点击标签行的图片按钮时联网获取。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp))
         }
+    }
+}
 
-        SectionLabel("每日一图")
+@Composable
+private fun DailySettingsPage(state: AppState) {
+    val ps = Ps
+    val st = state.settings
+    var dailyTime by remember(st.dailyTime) { mutableStateOf(st.dailyTime) }
+    var civitaiKey by remember { mutableStateOf(st.civitaiKey) }
+    SheetPanel(
+        state, title = "每日一图", kicker = "DAILY & NOTIFICATIONS", tall = true,
+        onBack = { state.settingsPage = "root" },
+        onClose = { state.sheet = null },
+        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
+    ) {
+        SectionLabel("推送与数据源", Modifier.padding(top = 0.dp, start = 0.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 4.dp)) {
             SettingSwitchRow("每日推送提醒", "每天定时发一条本机通知，提醒查看今日随机图片与提示词。", st.dailyNotify) { on ->
                 state.updateSettings(state.settings.copy(dailyNotify = on))
@@ -1019,8 +1285,20 @@ private fun SettingsSheet(state: AppState) {
                 }
             }
         }
+    }
+}
 
-        SectionLabel("应用与更新")
+@Composable
+private fun AppSettingsPage(state: AppState) {
+    val ps = Ps
+    val st = state.settings
+    SheetPanel(
+        state, title = "应用与更新", kicker = "APP & UPDATE", tall = true,
+        onBack = { state.settingsPage = "root" },
+        onClose = { state.sheet = null },
+        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
+    ) {
+        SectionLabel("更新", Modifier.padding(top = 0.dp, start = 0.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 4.dp)) {
             SettingSwitchRow("启动时检查更新", "每次启动查询 GitHub Releases，有新版本时在词库页顶部提示。关闭后不自动检查，仍可在「关于」里手动检查。", st.checkUpdate) { on ->
                 state.updateSettings(state.settings.copy(checkUpdate = on))
@@ -1028,12 +1306,13 @@ private fun SettingsSheet(state: AppState) {
                 else state.toast("已关闭启动时检查更新", 1300)
             }
         }
-        PsBtn("关于 PickSpark", modifier = Modifier.fillMaxWidth().padding(top = 10.dp), kind = BtnKind.Fill) { state.sheet = Sheet.About }
 
-        SectionLabel("其他")
+        SectionLabel("关于与接入")
+        PsBtn("关于 PickSpark", modifier = Modifier.fillMaxWidth(), kind = BtnKind.Fill) { state.sheet = Sheet.About }
+        Spacer(Modifier.height(8.dp))
         PsBtn("API 接入（可选）", modifier = Modifier.fillMaxWidth(), kind = BtnKind.Fill) { state.sheet = Sheet.Api }
         Text(
-            "PickSpark v$APP_VERSION · 移植自 Overstar66/prompt-workbench（MIT）\n离线词库 18,296 条 · 角色 3,030 · 颜色归组 160 组 · 每日一图（Civitai API） · 标签预览图（Safebooru，按需联网）。\n纯本机运行，无账号无云端同步。",
+            "PickSpark v$APP_VERSION · 基于 Overstar66/prompt-workbench（MIT）重构 · 更多来源见「关于 PickSpark」\n离线词库 18,296 条 · 角色 3,030 · 颜色归组 160 组 · 每日一图（Civitai API） · 标签预览图（Safebooru，按需联网）。\n纯本机运行，无账号无云端同步。",
             color = ps.text3, fontSize = 11.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 10.dp),
         )
     }
@@ -1075,16 +1354,19 @@ private fun BackgroundSettings(state: AppState) {
                     Text("从相册挑一张图片", color = ps.text3, fontSize = 11.5.sp, modifier = Modifier.padding(top = 2.dp))
                 }
             } else {
-                BgPreview(ap, state.bgRev)
+                val tone = state.bgTone
+                val previewDark = if (ap.autoTone && tone != null) tone.dark else ps.dark
+                val onColor = if (previewDark) Color.White else Color(0xFF1C1C1E)
+                BgPreview(ap, state.bgRev, tone, previewDark)
                 Column(Modifier.align(Alignment.TopStart).padding(14.dp)) {
-                    Text("PickSpark", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("PickSpark", color = onColor, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.height(6.dp))
-                    Box(Modifier.width(120.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.55f)))
+                    Box(Modifier.width(120.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(onColor.copy(alpha = 0.55f)))
                     Spacer(Modifier.height(5.dp))
-                    Box(Modifier.width(86.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.4f)))
+                    Box(Modifier.width(86.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(onColor.copy(alpha = 0.4f)))
                     Spacer(Modifier.height(9.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        repeat(3) { Box(Modifier.width(34.dp).height(13.dp).clip(RoundedCornerShape(7.dp)).background(Color.White.copy(alpha = 0.35f))) }
+                        repeat(3) { Box(Modifier.width(34.dp).height(13.dp).clip(RoundedCornerShape(7.dp)).background(onColor.copy(alpha = 0.35f))) }
                     }
                 }
             }
@@ -1099,6 +1381,25 @@ private fun BackgroundSettings(state: AppState) {
             }
         }
         Text("图片只保存在本机，最长边会自动压缩到 1440px。", color = ps.text3, fontSize = 11.5.sp, modifier = Modifier.padding(top = 7.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("自动配色（跟随背景图）", color = ps.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("按图片明暗自动切换深/浅文字并加柔和遮罩，避免文字与背景重合。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp, end = 8.dp))
+            }
+            PsSwitch(ap.autoTone, { state.updateAppearance(ap.copy(autoTone = it)) })
+        }
+        val tone = state.bgTone
+        if (ap.bg.isNotEmpty() && ap.autoTone && tone != null) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = 6.dp).size(6.dp).clip(CircleShape).background(ps.accent))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (tone.dark) "已识别偏暗背景 → 深色界面 / 浅色文字 · 自动遮罩 ${(tone.scrim * 100).roundToInt()}%"
+                    else "已识别偏亮背景 → 浅色界面 / 深色文字 · 自动遮罩 ${(tone.scrim * 100).roundToInt()}%",
+                    color = ps.text2, fontSize = 11.5.sp, lineHeight = 17.sp,
+                )
+            }
+        }
     }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp).psCard(16.dp).padding(horizontal = 14.dp, vertical = 4.dp)) {
         val has = ap.bg.isNotEmpty()
@@ -1114,14 +1415,24 @@ private fun BackgroundSettings(state: AppState) {
         ApSlider("模糊", "${ap.blur} px", ap.blur.toFloat(), 0f..30f, has,
             onChange = { state.appearance = ap.copy(blur = it.roundToInt()) },
             onFinish = { state.updateAppearance(state.appearance) })
-        ApSlider("压暗", "${ap.dim}%", ap.dim.toFloat(), 0f..85f, has,
-            onChange = { state.appearance = ap.copy(dim = it.roundToInt()) },
-            onFinish = { state.updateAppearance(state.appearance) })
+        if (has && ap.autoTone) {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("背景遮罩", color = ps.text2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(
+                    state.bgTone?.let { "${(it.scrim * 100).roundToInt()}% · 自动" } ?: "分析中…",
+                    color = ps.text3, fontSize = 12.sp,
+                )
+            }
+        } else {
+            ApSlider("压暗", "${ap.dim}%", ap.dim.toFloat(), 0f..85f, has,
+                onChange = { state.appearance = ap.copy(dim = it.roundToInt()) },
+                onFinish = { state.updateAppearance(state.appearance) })
+        }
     }
 }
 
 @Composable
-private fun BgPreview(ap: Appearance, rev: Int) {
+private fun BgPreview(ap: Appearance, rev: Int, tone: BgTone?, dark: Boolean) {
     val image by produceState<ImageBitmap?>(null, ap.bg, rev) {
         value = withContext(Dispatchers.IO) {
             runCatching { decodeSampledBitmap(ap.bg, 720)?.asImageBitmap() }.getOrNull()
@@ -1144,7 +1455,24 @@ private fun BgPreview(ap: Appearance, rev: Int) {
                 filterQuality = FilterQuality.Medium,
             )
         }
-        Box(Modifier.fillMaxSize().background(Color(0xFF18150F).copy(alpha = ap.dim / 100f)))
+        val useAuto = ap.autoTone && tone != null
+        val solid = if (dark) Color(0xFF08080C) else Color(0xFFF2F2F7)
+        val scrimColor = if (useAuto) solid else Color(0xFF18150F)
+        val scrimAlpha = if (useAuto) tone!!.scrim else ap.dim / 100f
+        if (scrimAlpha > 0f) Box(Modifier.fillMaxSize().background(scrimColor.copy(alpha = scrimAlpha)))
+        // 与主界面一致的顶 / 底文字保护渐变
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to solid.copy(alpha = if (dark) 0.78f else 0.90f),
+                        0.34f to Color.Transparent,
+                        0.76f to Color.Transparent,
+                        1f to solid.copy(alpha = 0.82f),
+                    )
+                )
+            )
+        )
     }
 }
 

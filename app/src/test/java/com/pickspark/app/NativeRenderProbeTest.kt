@@ -29,6 +29,8 @@ class NativeRenderProbeTest {
         waitText("词库")
         val st = state()
         rule.runOnUiThread { st.sheet = Sheet.Settings }
+        waitText("外观与动效", 8000, sub = true)
+        rule.runOnUiThread { st.settingsPage = "appearance" }
         waitText("应用背景", 8000, sub = true)
         rule.waitForIdle()
         rule.runOnUiThread {
@@ -37,8 +39,36 @@ class NativeRenderProbeTest {
         rule.waitForIdle()
         rule.runOnUiThread { st.sheet = null }
         rule.waitForIdle()
-        rule.runOnUiThread { st.sheet = Sheet.Settings }
+        rule.runOnUiThread { st.openSettings() }
+        waitText("外观与动效", 8000, sub = true)
+        rule.runOnUiThread { st.settingsPage = "appearance" }
         waitText("应用背景", 8000, sub = true)
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun glassEnabledNativeRender() {
+        waitText("词库")
+        val st = state()
+        rule.runOnUiThread {
+            st.updateSettings(st.settings.copy(glass = true))
+            val e = st.lib.first { it.cat == "服装" && st.colorPromptKind(it).isEmpty() && !it.nsfw }
+            st.toggleTag(e.en)
+            st.switchTab("selected")
+        }
+        waitText("生成提示词", sub = true)
+        rule.waitForIdle()
+        rule.runOnUiThread { st.openSettings() }
+        waitText("外观与动效", 8000, sub = true)
+        waitText("液态玻璃", 8000, sub = true)
+        rule.runOnUiThread { st.settingsPage = "appearance" }
+        rule.waitForIdle()
+        rule.runOnUiThread {
+            st.sheet = null
+            st.switchTab("library")
+            st.updateSettings(st.settings.copy(glass = false))
+        }
+        waitText("词库")
         rule.waitForIdle()
     }
 }

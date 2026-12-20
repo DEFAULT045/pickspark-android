@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         state.boot()
         setContent {
-            val ps = resolvePs(state.settings)
+            val ps = resolvePs(state.settings, state.autoDark)
             val reduce = remember { reduceMotion() }
             SideEffect {
                 val c = WindowInsetsControllerCompat(window, window.decorView)

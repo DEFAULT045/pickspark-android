@@ -17,6 +17,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -59,12 +61,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -81,7 +94,26 @@ import com.pickspark.app.SeriesStat
 import com.pickspark.app.core.TagEntry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.min
+
+/** 长按角色行触发沉浸面板所需时长 */
+const val ROLE_HOLD_MS = 1000L
+
+/** 角色行按下后的去向：0 满 1 秒长按、1 移动取消、2 抬起 */
+private suspend fun AwaitPointerEventScope.rolePressOutcome(down: PointerInputChange, slop: Float): Int {
+    val r = withTimeoutOrNull(ROLE_HOLD_MS) {
+        var res: Int? = null
+        while (res == null) {
+            val event = awaitPointerEvent()
+            val c = event.changes.firstOrNull { it.id == down.id }
+            if (c == null || !c.pressed) res = 2
+            else if ((c.position - down.position).getDistance() > slop) res = 1
+        }
+        res ?: 2
+    }
+    return r ?: 0
+}
 
 @Composable
 fun LibraryScreen(state: AppState) {
@@ -225,7 +257,7 @@ fun LibraryScreen(state: AppState) {
                         Modifier
                             .padding(horizontal = 16.dp)
                             .fillMaxWidth()
-                            .animateItem()
+                            .animateItem(placementSpec = PsMotion.snappy(), fadeInSpec = tween(220, easing = PsMotion.EaseOut), fadeOutSpec = tween(140, easing = PsMotion.EaseInOut))
                             .graphicsLayer {
                                 alpha = a.value
                                 translationY = (1f - a.value) * 26f
@@ -348,11 +380,109 @@ fun TagRow(state: AppState, e: TagEntry, inCard: Boolean = true) {
     val selBg by animateColorAsState(if (st.selected) ps.accent else Color.Transparent, tween(PsMotion.FAST_MS, easing = PsMotion.EaseOut), label = "selBg")
     val selBorder by animateColorAsState(if (st.selected) ps.accent else ps.sepStrong, tween(PsMotion.FAST_MS, easing = PsMotion.EaseOut), label = "selBorder")
     val pvTint by animateColorAsState(if (previewOpen) ps.accent else ps.text3, tween(PsMotion.FAST_MS, easing = PsMotion.EaseOut), label = "pvTint")
-    Column(Modifier.fillMaxWidth().background(if (st.selected) ps.accentSoft else Color.Transparent)) {
+
+    // 角色行：长按 1 秒逐步变蓝触发沉浸面板；双击才加入已选（单击不响应，长按松手也不误触）；普通标签仍走单击
+    val view = LocalView.current
+    val holdProg = remember { Animatable(0f) }
+    var holding by remember { mutableStateOf(false) }
+    var holdDone by remember { mutableStateOf(false) }
+    var rowBounds by remember { mutableStateOf(Rect.Zero) }
+    LaunchedEffect(state.roleFocus) {
+        if (state.roleFocus == null) {
+            holding = false
+            holdDone = false
+            holdProg.snapTo(0f)
+        }
+    }
+    LaunchedEffect(holding) {
+        if (holding) {
+            holdProg.animateTo(1f, tween(ROLE_HOLD_MS.toInt(), easing = LinearEasing))
+        } else if (holdDone) {
+            holdProg.snapTo(1f)
+        } else if (holdProg.value > 0f) {
+            holdProg.animateTo(0f, tween(170, easing = PsMotion.EaseOut))
+        }
+    }
+    val rowInput: Modifier = if (role) {
+        Modifier
+            .pointerInput(en, role) {
+                if (!role) return@pointerInput
+                val slop = viewConfiguration.touchSlop * 1.5f
+                val dblTimeout = viewConfiguration.doubleTapTimeoutMillis
+                awaitEachGesture {
+                    var pending: PointerInputChange? = null
+                    var lastDownAt = 0L
+                    var lastDownPos = Offset.Zero
+                    while (true) {
+                        val down = pending ?: awaitFirstDown(requireUnconsumed = true)
+                        pending = null
+                        val isDouble = lastDownAt != 0L &&
+                            down.uptimeMillis - lastDownAt <= dblTimeout &&
+                            (down.position - lastDownPos).getDistance() <= slop * 2
+                        holding = true
+                        PsHaptics.tick(view)
+                        when (rolePressOutcome(down, slop)) {
+                            0 -> {
+                                // 满 1 秒：锁定展开面板；之后抬手不会触发点击
+                                holding = false
+                                holdDone = true
+                                PsHaptics.confirm(view)
+                                val b = rowBounds
+                                if (b.width > 0f && b.height > 0f && state.roleFocus == null) {
+                                    state.openRoleFocus(e, b.left, b.top, b.width, b.height)
+                                }
+                                break
+                            }
+                            1 -> { holding = false; break }
+                            else -> {
+                                holding = false
+                                if (isDouble) {
+                                    lastDownAt = 0L
+                                    PsHaptics.click(view)
+                                    state.routeTagClick(en)
+                                    break
+                                }
+                                // 第一次单击：等第二击；超时作废（单击不再加入已选）
+                                lastDownAt = down.uptimeMillis
+                                lastDownPos = down.position
+                                val second = withTimeoutOrNull(dblTimeout) {
+                                    awaitFirstDown(requireUnconsumed = true)
+                                }
+                                if (second == null) break
+                                pending = second
+                            }
+                        }
+                    }
+                }
+            }
+            .semantics { onClick(label = "双击加入已选") { state.routeTagClick(en); true } }
+    } else {
+        Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.routeTagClick(en) }
+    }
+
+    Column(
+        Modifier.fillMaxWidth()
+            .onGloballyPositioned { if (role) rowBounds = it.boundsInRoot() }
+            .background(if (st.selected) ps.accentSoft else Color.Transparent)
+            .drawBehind {
+                if (!role) return@drawBehind
+                val p = holdProg.value
+                if (p > 0f) {
+                    // 按住进度：整行逐渐染蓝 + 底部进度条从左向右填满
+                    drawRect(color = ps.accent.copy(alpha = (if (ps.dark) 0.34f else 0.24f) * p))
+                    val h = 2.5.dp.toPx()
+                    drawRect(
+                        color = ps.accent,
+                        topLeft = Offset(0f, size.height - h),
+                        size = Size(size.width * p, h),
+                    )
+                }
+            }
+    ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.routeTagClick(en) }
+                .then(rowInput)
                 .padding(start = 14.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -365,7 +495,9 @@ fun TagRow(state: AppState, e: TagEntry, inCard: Boolean = true) {
                 val parts = listOf(e.en, if (e.sub.isNotEmpty() && e.sub != "全部") e.sub else "").filter { it.isNotEmpty() }.joinToString(" · ")
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
                     if (parts.isNotEmpty()) Text(parts, color = ps.text3, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    val hint = when (kind) { "hair" -> "可配发色"; "eye" -> "可配瞳色"; "color" -> "可配色"; else -> "" }
+                    val hint = if (role) {
+                        if (st.selected) "" else "双击加入"
+                    } else when (kind) { "hair" -> "可配发色"; "eye" -> "可配瞳色"; "color" -> "可配色"; else -> "" }
                     if (hint.isNotEmpty()) {
                         Text(hint, color = ps.accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                             modifier = Modifier.padding(start = 5.dp).clip(RoundedCornerShape(6.dp)).background(ps.accentSoft).padding(horizontal = 6.dp, vertical = 1.dp))
@@ -472,8 +604,12 @@ fun ColorGroupRow(state: AppState, r: EntryRow.GroupRow) {
 @Composable
 private fun ShimmerBrush(): Brush {
     val ps = Ps
-    val tr = rememberInfiniteTransition(label = "shim")
-    val x by tr.animateFloat(-0.4f, 1.4f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "sx")
+    val paused = LocalMotionPaused.current || LocalReduceMotion.current
+    val x = if (paused) 0.5f else {
+        val tr = rememberInfiniteTransition(label = "shim")
+        val v by tr.animateFloat(-0.4f, 1.4f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "sx")
+        v
+    }
     val base = ps.fillStrong.copy(alpha = 0.35f)
     val hi = ps.fillStrong.copy(alpha = 0.85f)
     return Brush.linearGradient(
@@ -669,7 +805,7 @@ private fun LazyListScope.roleListItems(state: AppState, roles: List<TagEntry>, 
             Modifier
                 .padding(horizontal = 16.dp)
                 .fillMaxWidth()
-                .animateItem()
+                .animateItem(placementSpec = PsMotion.snappy(), fadeInSpec = tween(220, easing = PsMotion.EaseOut), fadeOutSpec = tween(140, easing = PsMotion.EaseInOut))
                 .graphicsLayer {
                     alpha = a.value
                     translationY = (1f - a.value) * 26f

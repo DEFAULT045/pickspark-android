@@ -209,4 +209,16 @@ class CoreTest {
         }
         assertEquals("fuzz parse/polish diffs", 0, bad)
     }
+
+    @Test
+    fun roleAutoTagsMatchGenerationForHakureiReimu() {
+        // 角色长按面板展示的标签必须与生成时自动补全完全一致（用户样例：博丽灵梦）
+        val role = lib.first { it.cat == "角色" && it.en == "hakurei_reimu" }
+        assertEquals(
+            listOf("big_ribbon", "white_apron", "miko", "long_hair", "petite", "black_hair", "red_eyes", "red_bow"),
+            roleAutoAppTags(role, lib),
+        )
+        // 无外观数据的角色返回空列表，不应抛异常
+        assertEquals(emptyList<String>(), roleAutoAppTags(TagEntry("空角色", "empty_role", "角色"), lib))
+    }
 }

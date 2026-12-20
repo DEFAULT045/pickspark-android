@@ -152,7 +152,7 @@ fun ResultsScreen(state: AppState) {
                     }
                     Box(
                         Modifier
-                            .animateItem()
+                            .animateItem(placementSpec = PsMotion.snappy(), fadeInSpec = tween(220, easing = PsMotion.EaseOut), fadeOutSpec = tween(140, easing = PsMotion.EaseInOut))
                             .graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 24f }
                     ) {
                         ResultBlock(state, b, baseIdx + idx + 1, copied = copiedKey == b.key) {

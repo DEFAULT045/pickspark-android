@@ -110,8 +110,12 @@ fun DailyScreen(state: AppState) {
 @Composable
 private fun ShimmerBox(modifier: Modifier = Modifier) {
     val ps = Ps
-    val tr = rememberInfiniteTransition(label = "sh")
-    val x by tr.animateFloat(-0.4f, 1.4f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "x")
+    val paused = LocalMotionPaused.current || LocalReduceMotion.current
+    val x = if (paused) 0.5f else {
+        val tr = rememberInfiniteTransition(label = "sh")
+        val v by tr.animateFloat(-0.4f, 1.4f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "x")
+        v
+    }
     val base = ps.fillStrong.copy(alpha = 0.32f)
     val hi = ps.fillStrong.copy(alpha = 0.82f)
     // x 在绘制阶段读取：只触发重绘，不触发重组

@@ -36,6 +36,10 @@ data class Settings(
     val civitaiKey: String = "",
     val previewCache: Boolean = true,
     val checkUpdate: Boolean = true,
+    /** 液态玻璃（底栏 / 顶栏按钮 / 生成 Dock）：默认关闭，需在 设置 → 外观 手动开启 */
+    val glass: Boolean = false,
+    /** 启动动画（2 秒 PickSpark 逐字入场）：默认开启；关闭后直接进入主界面并开始加载 */
+    val bootAnim: Boolean = true,
 )
 
 data class ApiCfg(
@@ -144,6 +148,8 @@ object Codec {
         put("dailyNotify", JsonPrimitive(s.dailyNotify)); put("dailyTime", JsonPrimitive(s.dailyTime))
         put("civitaiKey", JsonPrimitive(s.civitaiKey)); put("previewCache", JsonPrimitive(s.previewCache))
         put("checkUpdate", JsonPrimitive(s.checkUpdate))
+        put("glass", JsonPrimitive(s.glass))
+        put("bootAnim", JsonPrimitive(s.bootAnim))
     }.toString()
 
     fun settingsFromJson(text: String?): Settings {
@@ -168,6 +174,8 @@ object Codec {
                 civitaiKey = jstr(o["civitaiKey"]),
                 previewCache = if (o.containsKey("previewCache")) jbool(o["previewCache"]) else true,
                 checkUpdate = if (o.containsKey("checkUpdate")) jbool(o["checkUpdate"]) else true,
+                glass = if (o.containsKey("glass")) jbool(o["glass"]) else false,
+                bootAnim = if (o.containsKey("bootAnim")) jbool(o["bootAnim"]) else true,
             )
         } catch (e: Exception) {
             Settings()

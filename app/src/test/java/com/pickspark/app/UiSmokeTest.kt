@@ -54,7 +54,7 @@ class UiSmokeTest {
         waitText("草稿与扩写", substring = true)
         // 各设置类弹层
         listOf(
-            Sheet.Settings to "显示模式",
+            Sheet.Settings to "外观与动效",
             Sheet.GenOptions to "负向档位",
             Sheet.About to "应用仓库",
             Sheet.StyleLib to "画风库",

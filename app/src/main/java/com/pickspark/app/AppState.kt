@@ -17,6 +17,7 @@ import com.pickspark.app.core.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -38,7 +39,25 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
 
-const val APP_VERSION = "1.0.0"
+const val APP_VERSION = "1.1.0"
+
+/** 长按角色行后展开的沉浸面板：tags 为该角色生成时会自动补全的外观标签（带中文翻译） */
+data class RoleFocus(
+    val zh: String,
+    val en: String,
+    val sub: String,
+    val originLeft: Float,
+    val originTop: Float,
+    val originW: Float,
+    val originH: Float,
+    val tags: List<SelTag>,
+)
+
+fun roleTagKey(t: SelTag): String = t.en.ifEmpty { t.zh }
+
+/** 按打开时的快照顺序，过滤出仍保留在角色框里的标签 */
+fun filterRoleFrameTags(order: List<SelTag>, selectedKeys: Set<String>): List<SelTag> =
+    order.filter { roleTagKey(it) in selectedKeys }
 const val APP_REPO = "DEFAULT045/pickspark-android"
 const val APP_REPO_URL = "https://github.com/$APP_REPO"
 const val RELEASE_API = "https://api.github.com/repos/$APP_REPO/releases/latest"
@@ -137,6 +156,8 @@ class AppState(val app: Application) {
     private var charsApp: Map<String, CharsAppEntry> = emptyMap()
     private var idx: List<Pair<String, TagEntry>> = emptyList()
     private var loaded = false
+    /** 内容加载闸门：启动动画播完后由界面放行，避免装填词库 / 建索引和入场动画抢主线程 */
+    private val contentGate = CompletableDeferred<Unit>()
 
     var lib by mutableStateOf<List<TagEntry>>(emptyList())
     var libByEn by mutableStateOf<Map<String, TagEntry>>(emptyMap())
@@ -151,8 +172,22 @@ class AppState(val app: Application) {
 
     /* ---------------- 设置与状态 ---------------- */
     var settings by mutableStateOf(Settings())
+    /** 启动第一阶段（设置读取）已完成：界面据此决定是否跳过启动动画 */
+    var settingsReady by mutableStateOf(false)
+    /** 设置弹层当前子页：root = 分类列表，其余为子界面 key */
+    var settingsPage by mutableStateOf("root")
+    /** 长按角色行展开的沉浸面板；非 null 时主界面虚化 */
+    var roleFocus by mutableStateOf<RoleFocus?>(null)
     var appearance by mutableStateOf(Appearance())
     var bgRev by mutableIntStateOf(0)
+    /** 当前背景图的明暗分析结果；为空表示尚未分析或没有背景图 */
+    var bgTone by mutableStateOf<BgTone?>(null)
+
+    /** 自动配色是否生效：有背景图 + 用户开启自动 + 分析结果可用 */
+    val autoToneActive: Boolean
+        get() = appearance.bg.isNotEmpty() && appearance.autoTone && bgTone != null
+    val autoDark: Boolean?
+        get() = if (autoToneActive) bgTone?.dark else null
     var apiCfg by mutableStateOf(ApiCfg())
     var apiState by mutableStateOf("idle") // idle | ok | fail
     var online by mutableStateOf(true)
@@ -230,13 +265,32 @@ class AppState(val app: Application) {
     private fun readAsset(name: String): String = app.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() }
 
     /* ---------------- 启动 ---------------- */
+    /** 启动动画播完后调用：放行词库装填与其余内容加载 */
+    fun startContentLoad() {
+        if (!contentGate.isCompleted) contentGate.complete(Unit)
+    }
+
     fun boot() {
         if (loaded) return
         loaded = true
         scope.launch {
+            // 第一阶段：只读启动页要用的设置 / 背景，尽量轻，保证入场动画不卡
             // 本地数据任何一项损坏都回退默认值，绝不让启动崩掉
             settings = runCatching { Codec.settingsFromJson(store.get("pw_settings")) }.getOrDefault(Settings())
+            // 启动保护：上次没撑过 3 秒就崩了（连续两次启动异常），先关掉液态玻璃再进界面，避免死循环
+            var bootNotice = ""
+            if (safeMode && settings.glass) {
+                settings = settings.copy(glass = false)
+                saveSettings()
+                bootNotice = "检测到上次启动异常，已临时关闭液态玻璃"
+            }
+            settingsReady = true
             appearance = runCatching { AppearanceCodec.fromJson(store.get("pw_appear")) }.getOrDefault(Appearance())
+            bgTone = if (appearance.bg.isNotEmpty()) {
+                withContext(Dispatchers.IO) { runCatching { analyzeBgTone(appearance.bg) }.getOrNull() }
+            } else null
+            // 等启动动画播完再开始装填内容（主界面也要等动画结束才组合）
+            contentGate.await()
             apiCfg = runCatching { Codec.apiFromJson(store.get("pw_api")) }.getOrDefault(ApiCfg())
             val sel = runCatching { Codec.selFromJson(store.get("pw_sel")) }.getOrDefault(emptyList<SelChar>() to emptyList())
             chars = sel.first; global = sel.second
@@ -282,6 +336,7 @@ class AppState(val app: Application) {
                 bootError = "内存不足，词库装填失败"
                 return@launch
             }
+            if (bootNotice.isNotEmpty()) toast(bootNotice, 3600)
             registerNetworkWatch()
             refreshOnline()
             if (settings.checkUpdate) checkForUpdate(silent = true)
@@ -552,6 +607,63 @@ class AppState(val app: Application) {
         )
     }
 
+    /* ---------------- 设置与角色长按面板 ---------------- */
+    fun openSettings() {
+        settingsPage = "root"
+        sheet = Sheet.Settings
+    }
+
+    /** 角色生成时会自动补全的外观标签（带中文翻译），长按面板展示的就是它 */
+    fun roleAutoTags(e: TagEntry): List<SelTag> {
+        val out = mutableListOf<SelTag>()
+        val seen = HashSet<String>()
+        for (en in roleAutoAppTags(e, lib)) {
+            if (en.isEmpty() || !seen.add(en)) continue
+            val t = libByEn[en]
+            out.add(
+                SelTag(
+                    zh = t?.zh?.ifEmpty { en } ?: en, en = en, w = 1.0,
+                    cat = t?.cat ?: "", sub = t?.sub ?: "",
+                )
+            )
+        }
+        return out
+    }
+
+    /** 从词库角色行打开沉浸面板：记录该行位置与该角色的固有外观标签 */
+    fun openRoleFocus(e: TagEntry, left: Float, top: Float, w: Float, h: Float) {
+        if (roleFocus != null) return
+        roleFocus = RoleFocus(
+            zh = e.zh, en = e.en, sub = e.sub,
+            originLeft = left, originTop = top, originW = w, originH = h,
+            tags = roleAutoTags(e),
+        )
+    }
+
+    /** 长按面板（角色已有角色框）：直接开关一条角色框专属标签，不弹选色 */
+    fun toggleRoleFrameTag(zh: String, tag: SelTag, add: Boolean) {
+        val idx = chars.indexOfFirst { it.name == zh }
+        if (idx < 0) return
+        val cur = chars[idx]
+        val key = roleTagKey(tag)
+        val exists = cur.tags.any { roleTagKey(it) == key }
+        if (add == exists) return
+        val next = if (add) cur.tags + SelTag(zh = tag.zh, en = tag.en, w = 1.0, cat = tag.cat, sub = tag.sub)
+        else cur.tags.filter { roleTagKey(it) != key }
+        chars = chars.mapIndexed { i, c -> if (i == idx) c.copy(tags = next) else c }
+        saveSel()
+    }
+
+    /** 长按面板（角色未加入已选）：把特征标签直接开关到全局已选，不建角色框、不弹选色 */
+    fun toggleGlobalTagDirect(tag: SelTag, add: Boolean) {
+        val key = roleTagKey(tag)
+        val exists = global.any { roleTagKey(it) == key }
+        if (add == exists) return
+        global = if (add) global + SelTag(zh = tag.zh, en = tag.en, w = 1.0, cat = tag.cat, sub = tag.sub)
+        else global.filter { roleTagKey(it) != key }
+        saveSel()
+    }
+
     fun openTagColorSheet(e: TagEntry) {
         val cur = global.firstOrNull { it.cg == "u:${e.en}" }
         val plain = global.firstOrNull { it.en == e.en }
@@ -802,6 +914,7 @@ class AppState(val app: Application) {
 
     /* ---------------- 应用背景 ---------------- */
     fun updateAppearance(a: Appearance) {
+        val prevBg = appearance.bg
         appearance = a.copy(
             scale = a.scale.coerceIn(1f, 2.6f),
             x = a.x.coerceIn(0, 100),
@@ -810,6 +923,21 @@ class AppState(val app: Application) {
             dim = a.dim.coerceIn(0, 85),
         )
         store.put("pw_appear", AppearanceCodec.toJson(appearance))
+        if (appearance.bg != prevBg) refreshBgTone()
+    }
+
+    /** 背景图变化后在 IO 线程重新分析明暗，结果只在路径仍一致时写回 */
+    private fun refreshBgTone() {
+        val path = appearance.bg
+        if (path.isEmpty()) {
+            bgTone = null
+            return
+        }
+        bgTone = null
+        scope.launch {
+            val tone = withContext(Dispatchers.IO) { runCatching { analyzeBgTone(path) }.getOrNull() }
+            if (appearance.bg == path) bgTone = tone
+        }
     }
 
     /** 从相册选图：解码 → 长边压到 1440 → 存 filesDir/app_bg.jpg */

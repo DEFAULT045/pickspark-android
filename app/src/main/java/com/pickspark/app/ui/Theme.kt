@@ -101,15 +101,22 @@ val Ps: PsColors
     @Composable get() = LocalPs.current
 
 @Composable
-fun resolvePs(settings: Settings): PsColors {
-    val sysDark = isSystemInDarkTheme()
-    val dark = when (settings.colorMode) {
-        "dark" -> true
-        "light" -> false
-        else -> sysDark
+fun resolvePs(settings: Settings, darkOverride: Boolean? = null): PsColors {
+    val dark = if (darkOverride != null) {
+        darkOverride
+    } else {
+        when (settings.colorMode) {
+            "dark" -> true
+            "light" -> false
+            else -> isSystemInDarkTheme()
+        }
     }
     return if (dark) APPLE_DARK else APPLE_LIGHT
 }
+
+/** 主题底色实色（背景图模式下 ps.bg 会变透明，渐变保护层等需要这个实色） */
+val PsColors.bgSolid: Color
+    get() = if (dark) Color(0xFF000000) else Color(0xFFF2F2F7)
 
 @Composable
 fun PickSparkTheme(settings: Settings, psOverride: PsColors? = null, content: @Composable () -> Unit) {
@@ -117,22 +124,24 @@ fun PickSparkTheme(settings: Settings, psOverride: PsColors? = null, content: @C
     CompositionLocalProvider(LocalPs provides ps, content = content)
 }
 
-/** 有背景图时：底色透明，卡片/栏位降低不透明度让背景透出来 */
+/** 有背景图时：底色透明，卡片/栏位保留半透明让背景从间隙透出来，同时把灰色文字加深/提亮一档保证可读 */
 fun PsColors.withBackgroundImage(): PsColors {
-    val cardA = if (dark) 0.74f else 0.78f
+    val cardA = if (dark) 0.86f else 0.90f
     val cardHi = cardSolid.copy(alpha = cardA)
-    val cardLo = cardSolid.copy(alpha = cardA * 0.86f)
+    val cardLo = cardSolid.copy(alpha = cardA * 0.92f)
     return copy(
         bg = Color.Transparent,
+        text2 = if (dark) Color(0xFFC7C7CC) else Color(0xFF4A4A4E),
+        text3 = if (dark) Color(0xFFAEAEB2) else Color(0xFF5E5E63),
         cardSolid = cardHi,
         cardBrush = Brush.linearGradient(listOf(cardHi, cardLo)),
-        stickyBg = barBg.copy(alpha = 0.58f),
-        barBg = barBg.copy(alpha = 0.52f),
+        stickyBg = barBg.copy(alpha = 0.62f),
+        barBg = barBg.copy(alpha = 0.60f),
         tabBrush = Brush.verticalGradient(
-            listOf(cardSolid.copy(alpha = 0.82f), cardSolid.copy(alpha = 0.70f))
+            listOf(cardSolid.copy(alpha = 0.90f), cardSolid.copy(alpha = 0.82f))
         ),
-        dockChipBg = cardSolid.copy(alpha = 0.76f),
-        sheetBg = sheetBg.copy(alpha = if (dark) 0.90f else 0.93f),
+        dockChipBg = cardSolid.copy(alpha = 0.86f),
+        sheetBg = sheetBg.copy(alpha = if (dark) 0.93f else 0.95f),
     )
 }
 

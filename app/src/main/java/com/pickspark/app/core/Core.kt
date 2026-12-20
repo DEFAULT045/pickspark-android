@@ -386,6 +386,17 @@ fun appEn(c: GenChar, taglist: List<TagEntry>, selTags: List<WeightedTag>? = nul
     return out.filter { !own.contains(appKind(it, info)) && (info[it]?.first ?: "") != "角色" }
 }
 
+/**
+ * 角色「固有外观标签」：与 generate 内部 appEn 同一套规则，不掺入角色框 / 全局已选，
+ * 用于长按面板展示“此人物包含的标签”。返回顺序与生成时自动补全顺序一致。
+ */
+fun roleAutoAppTags(e: TagEntry, taglist: List<TagEntry>): List<String> {
+    val app = e.app ?: return emptyList()
+    if (!app.hasText()) return emptyList()
+    val c = GenChar(name = e.zh, zh = e.zh, en = e.en, tag_en = e.en, app = app)
+    return appEn(c, taglist, emptyList())
+}
+
 fun wtag(t: WeightedTag): String {
     val tag = t.tag.trim()
     if (tag.isEmpty()) return ""

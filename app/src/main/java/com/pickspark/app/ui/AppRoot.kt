@@ -21,6 +21,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +40,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -53,14 +56,18 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -78,10 +85,16 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -93,35 +106,112 @@ import com.pickspark.app.Sheet
 import com.pickspark.app.core.decodeSampledBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun PickSparkRoot(state: AppState) {
-    val base = resolvePs(state.settings)
+    // 背景自动配色：根据图片明暗覆盖深/浅主题（仅在有背景图 + 自动开启 + 分析完成时生效）
+    val base = resolvePs(state.settings, state.autoDark)
     val hasBg = state.appearance.bg.isNotEmpty()
     val ps = if (hasBg) base.withBackgroundImage() else base
+    val glassOn = state.settings.glass && GlassAvailable
+    val reduceGlobal = LocalReduceMotion.current
+    // 启动页动画播完之前不组合主界面、也不放行词库装填，避免和入场动画抢 UI 线程；
+    // 设置里关闭启动动画时直接放行，只留一个静态等待层
+    val bootAnim = state.settings.bootAnim
+    // 本次启动是否播放动画在进入界面时就定下来：运行中再切换开关不会让启动遮罩重新冒出来
+    val bootOverlayEnabled = remember { bootAnim }
+    var introDone by remember { mutableStateOf(!bootAnim) }
+    LaunchedEffect(bootAnim) { if (!bootAnim) introDone = true }
+    LaunchedEffect(introDone) { if (introDone) state.startContentLoad() }
     PickSparkTheme(state.settings, ps) {
+        val appSource = rememberBackdropSource()
         Box(Modifier.fillMaxSize()) {
-            if (!state.ready) {
-                AppBackground(state)
-                BootScreen(state)
-                return@Box
+            if (state.ready && introDone) {
+                // 长按角色面板打开时：主界面整体虚化（Android 12+ 实时模糊，低版本用遮罩代替）
+                val roleBlur = animateFloatAsState(
+                    targetValue = if (state.roleFocus != null) 15f else 0f,
+                    animationSpec = tween(if (reduceGlobal) 80 else 300, easing = PsMotion.EaseOut),
+                    label = "roleBlur",
+                )
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            val b = roleBlur.value
+                            renderEffect = if (b > 0.05f) BlurEffect(b * density, b * density, TileMode.Clamp) else null
+                        }
+                    }
+                ) {
+                    CompositionLocalProvider(LocalMotionPaused provides (state.sheet != null || state.roleFocus != null)) {
+                        val nav = WindowNavInset()
+                        if (!glassOn) {
+                            AppBackground(state)
+                            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                TopBar(state)
+                                TabContent(state, Modifier.weight(1f).fillMaxWidth())
+                            }
+                        } else {
+                            // 液态玻璃：背景 + 主体内容录进一个共享图层，底栏 / 顶栏按钮 / Dock chips 只采样自己那一小块
+                            val density = LocalDensity.current
+                            var topBarH by remember { mutableIntStateOf(0) }
+                            val topSolid = WindowTopInset() + with(density) { topBarH.toDp() }
+                            Box(Modifier.fillMaxSize().backdropSource(appSource)) {
+                                AppBackground(state)
+                                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                    Spacer(Modifier.height(with(density) { topBarH.toDp() }))
+                                    TabContent(state, Modifier.weight(1f).fillMaxWidth())
+                                }
+                            }
+                            // 顶部渐进模糊分界：状态栏 + 顶栏整段磨砂，往下 26dp 渐隐到内容里，替代硬切边 / 分割线
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(topSolid + 26.dp)
+                                    .gradualBlur(
+                                        appSource, BlurEdge.TOP, strength = 18.dp, layers = 4,
+                                        tint = ps.bgSolid.copy(alpha = 0.34f), solid = topSolid,
+                                    )
+                            )
+                            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                TopBar(state, appSource, Modifier.onSizeChanged { topBarH = it.height })
+                            }
+                        }
+                        // 底部渐进模糊分界：底栏区域整段磨砂，往上 26dp 渐隐到滚动内容里（仅液态玻璃开启时）
+                        if (glassOn) {
+                            val barH = nav + 72.dp
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(barH + 26.dp)
+                                    .gradualBlur(
+                                        appSource, BlurEdge.BOTTOM, strength = 12.dp, layers = 4,
+                                        tint = ps.bgSolid.copy(alpha = 0.22f), solid = barH,
+                                    )
+                            )
+                        }
+                        if (state.tab == "selected") {
+                            GenDock(
+                                state,
+                                if (glassOn) appSource else null,
+                                Modifier.align(Alignment.BottomCenter).padding(bottom = nav + 84.dp),
+                            )
+                        }
+                        TabBar(state, if (glassOn) appSource else null)
+                    }
+                }
+                SheetHost(state)
+                ToastHost(state, Modifier.align(Alignment.BottomCenter))
+                BusyHost(state)
+                state.roleFocus?.let { f -> RoleFocusOverlay(state, f) }
             }
-            AppBackground(state)
-            Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                TopBar(state)
-                TabContent(state, Modifier.weight(1f).fillMaxWidth())
-            }
-
-            val nav = WindowNavInset()
-            if (state.tab == "selected") {
-                GenDock(state, Modifier.align(Alignment.BottomCenter).padding(bottom = nav + 84.dp))
-            }
-            TabBar(state)
-            SheetHost(state)
-            ToastHost(state, Modifier.align(Alignment.BottomCenter))
-            BusyHost(state)
+            // 启动遮罩常驻最上层：动画播完、词库就绪后才淡出揭开主界面
+            BootOverlay(state, introDone, enabled = bootOverlayEnabled, onIntroDone = { introDone = true })
         }
     }
 }
@@ -192,22 +282,47 @@ fun WindowNavInset(): Dp {
     return with(d) { insets.getBottom(this).toDp() }
 }
 
+@Composable
+fun WindowTopInset(): Dp {
+    val d = LocalDensity.current
+    return with(d) { WindowInsets.statusBars.getTop(this).toDp() }
+}
+
 /* ==================== 背景层 ==================== */
 
 @Composable
 private fun AppBackground(state: AppState) {
     val ps = Ps
     val ap = state.appearance
-    Box(Modifier.fillMaxSize().background(ps.bgBrush ?: SolidColor(ps.bg))) {
+    // 用主题底色实色打底：背景图解码淡入前、或背景模式下半透明间隙都不会露出窗口默认白底
+    Box(Modifier.fillMaxSize().background(ps.bgBrush ?: SolidColor(ps.bgSolid))) {
         if (ap.bg.isNotEmpty()) {
             BgImage(state)
-            if (ap.dim > 0) {
+            val tone = state.bgTone
+            if (ap.autoTone && tone != null) {
+                // 自动配色：亮图叠纸色雾化保住深色文字，暗图叠黑雾保住浅色文字，强度由平均亮度反推
+                val scrim = if (tone.dark) Color(0xFF08080C) else Color(0xFFF2F2F7)
+                if (tone.scrim > 0f) Box(Modifier.fillMaxSize().background(scrim.copy(alpha = tone.scrim)))
+            } else if (ap.dim > 0) {
+                // 关闭自动配色时沿用原来的手动压暗
                 Box(Modifier.fillMaxSize().background(Color(0xFF18150F).copy(alpha = ap.dim / 100f)))
             }
-            // 主题色上下渐变，保证顶栏与底部页签区域的可读性
-            val top = ps.bg.copy(alpha = if (ps.dark) 0.30f else 0.06f)
-            val bottom = ps.bg.copy(alpha = if (ps.dark) 0.62f else 0.24f)
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, Color.Transparent, bottom))))
+            // 顶栏 / 底栏文字保护渐变：使用主题底色实色（背景模式下 ps.bg 是透明的）
+            val solid = ps.bgSolid
+            val top = solid.copy(alpha = if (ps.dark) 0.78f else 0.90f)
+            val bottom = solid.copy(alpha = if (ps.dark) 0.82f else 0.82f)
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to top,
+                            0.18f to Color.Transparent,
+                            0.76f to Color.Transparent,
+                            1f to bottom,
+                        )
+                    )
+                )
+            )
         }
     }
 }
@@ -245,19 +360,125 @@ private fun BgImage(state: AppState) {
 
 /* ==================== 启动页 ==================== */
 
+private const val BOOT_INTRO_MS = 2000
+private const val BOOT_WORD = "PickSpark"
+// 收尾动效：最后一个字母在归一化时间 0.835（约 1.67s）落定，之后 0.15（约 0.3s）做 P 跳 + 其余字母依次微颤
+internal const val BOOT_LAND_ALL = 0.835f
+internal const val BOOT_FINISH_DUR = 0.15f
+internal const val BOOT_SHAKE_STAGGER = 0.0095f
+internal const val BOOT_SHAKE_DUR = 0.075f
+
+internal data class BootPose(
+    val yDp: Float = 0f, val sx: Float = 1f, val sy: Float = 1f, val rot: Float = 0f,
+)
+
+/** P 字母的灵动小跳：预蹲蓄力 → 划弧起跳（轻微前倾 + 拉伸）→ 落地压扁 → 小回弹，首尾都回到原位 */
+internal fun bootHopPose(u: Float): BootPose {
+    fun ramp(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+    val sy: Float = when {
+        u < 0.14f -> 1f - 0.10f * sin(Math.PI * 0.5 * (u / 0.14f)).toFloat()
+        u < 0.28f -> 0.90f + 0.18f * ramp((u - 0.14f) / 0.14f)
+        u < 0.55f -> 1.08f - 0.08f * ramp((u - 0.28f) / 0.27f)
+        u < 0.80f -> 1f
+        u < 0.90f -> 1f - 0.10f * sin(Math.PI * ((u - 0.80f) / 0.10f)).toFloat()
+        else -> 1f + 0.035f * sin(Math.PI * ((u - 0.90f) / 0.10f)).toFloat()
+    }
+    val sx = 1f + 0.65f * (1f - sy)
+    val yDp: Float = when {
+        u < 0.14f -> 0.9f * sin(Math.PI * 0.5 * (u / 0.14f)).toFloat()
+        u < 0.80f -> {
+            val j = (u - 0.14f) / 0.66f
+            0.9f * (1f - j) - 6.8f * sin(Math.PI * j).toFloat()
+        }
+        u < 0.90f -> 0f
+        else -> -1.2f * sin(Math.PI * ((u - 0.90f) / 0.10f)).toFloat()
+    }
+    val rot: Float = when {
+        u < 0.14f -> 0f
+        u < 0.80f -> -8f * sin(Math.PI * ((u - 0.14f) / 0.66f)).toFloat()
+        u < 0.90f -> 2.2f * sin(Math.PI * ((u - 0.80f) / 0.10f)).toFloat()
+        else -> -1.6f * sin(Math.PI * ((u - 0.90f) / 0.10f)).toFloat()
+    }
+    return BootPose(yDp = yDp, sx = sx, sy = sy, rot = rot)
+}
+
+/** 其余字母的微微一颤：小幅摇摆 + 上下一颗像素的抖动，整体包络首尾为 0 */
+internal fun bootShakePose(q: Float): BootPose {
+    val env = sin(Math.PI * q).toFloat()
+    val wob = sin(q * Math.PI.toFloat() * 3f) * env
+    return BootPose(
+        yDp = -1.0f * abs(wob),
+        sx = 1f + 0.018f * wob,
+        sy = 1f + 0.02f * env - 0.02f * wob,
+        rot = 2.1f * wob,
+    )
+}
+
 @Composable
-private fun BootScreen(state: AppState) {
+private fun BootOverlay(state: AppState, introDone: Boolean, enabled: Boolean, onIntroDone: () -> Unit) {
+    val reduce = LocalReduceMotion.current
+    if (!enabled) {
+        // 设置里关闭启动动画：不播放入场动画，只留一个静态等待层，词库就绪后立刻淡出
+        var show by remember { mutableStateOf(!state.ready) }
+        LaunchedEffect(state.ready) { if (state.ready) show = false }
+        AnimatedVisibility(
+            visible = show,
+            exit = fadeOut(tween(if (reduce) 60 else 160, easing = PsMotion.EaseOut)),
+        ) {
+            Box(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            ) {
+                AppBackground(state)
+                BootStatic(state)
+            }
+        }
+        return
+    }
+    var visible by remember { mutableStateOf(true) }
+    // 动画播完 + 词库就绪后，主界面才在底下开始组合；等它画完首帧再淡出遮罩，避免露白
+    LaunchedEffect(state.ready, introDone) {
+        if (state.ready && introDone) {
+            withFrameNanos { }
+            visible = false
+        }
+    }
+    AnimatedVisibility(
+        visible = visible,
+        exit = fadeOut(tween(if (reduce) 90 else 240, easing = PsMotion.EaseOut)),
+    ) {
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                }
+            }
+        ) {
+            AppBackground(state)
+            BootScreen(state, onIntroDone = onIntroDone)
+        }
+    }
+}
+
+/** 关闭启动动画时的静态等待页：图标 + 品牌名 + 装填进度，不做任何入场动效 */
+@Composable
+private fun BootStatic(state: AppState) {
     val ps = Ps
-    var inAnim by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { inAnim = true }
-    val scale by animateFloatAsState(if (inAnim) 1f else 0.88f, PsMotion.bouncy(), label = "bootScale")
-    val alpha by animateFloatAsState(if (inAnim) 1f else 0f, tween(260, easing = PsMotion.EaseOut), label = "bootAlpha")
     Column(
-        Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha },
+        Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Box(
-            Modifier.size(64.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(18.dp)),
+            Modifier.size(64.dp).shadow(
+                12.dp, RoundedCornerShape(19.dp), clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.16f), spotColor = Color.Black.copy(alpha = 0.18f),
+            ).clip(RoundedCornerShape(19.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Image(
@@ -266,25 +487,131 @@ private fun BootScreen(state: AppState) {
             )
         }
         Spacer(Modifier.height(14.dp))
-        Text("PickSpark", color = ps.text, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
-        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Pick", color = ps.text, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Spark", color = ps.accent, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+        }
+        Spacer(Modifier.height(16.dp))
         if (state.bootError.isNotEmpty()) {
             Text("词库加载失败：${state.bootError}", color = ps.negative, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp))
         } else {
-            val tr = androidx.compose.animation.core.rememberInfiniteTransition(label = "boot")
-            val x by tr.animateFloat(-0.3f, 1.3f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "x")
-            Box(Modifier.width(132.dp).height(4.dp).clip(RoundedCornerShape(4.dp)).background(ps.fill)) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(0.42f)
-                        .height(4.dp)
-                        .graphicsLayer { translationX = x * 132.dp.toPx() }
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(ps.accent)
-                )
-            }
+            CircularProgressIndicator(color = ps.accent, strokeWidth = 2.6.dp, modifier = Modifier.size(22.dp))
             Spacer(Modifier.height(10.dp))
             Text(state.bootNote, color = ps.text3, fontSize = 12.5.sp)
+        }
+    }
+}
+
+@Composable
+private fun BootScreen(state: AppState, onIntroDone: () -> Unit = {}) {
+    val ps = Ps
+    val reduce = LocalReduceMotion.current
+    val clock = remember { Animatable(0f) }
+    var introDone by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (reduce) clock.snapTo(1f) else clock.animateTo(1f, tween(BOOT_INTRO_MS, easing = LinearEasing))
+        introDone = true
+        onIntroDone()
+    }
+    Column(
+        Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier
+                .size(68.dp)
+                .graphicsLayer {
+                    val e = PsMotion.EaseOut.transform((clock.value / 0.26f).coerceIn(0f, 1f))
+                    alpha = e
+                    val s = if (reduce) 1f else 0.82f + 0.18f * e
+                    scaleX = s; scaleY = s
+                    translationY = if (reduce) 0f else (1f - e) * 12.dp.toPx()
+                }
+                .shadow(
+                    14.dp, RoundedCornerShape(20.dp), clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.20f),
+                )
+                .clip(RoundedCornerShape(20.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(com.pickspark.app.R.drawable.ic_splash_mark),
+                contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        // 逐字入场：0–2s 节奏——图标 0–520ms 落位，字母 360ms 起每 95ms 出现一个、单个 550ms 落定，约 1.67s 全部到位；
+        // 最后一个字母落定后 0.3s 收尾：P 蓄力小跳一下落回原位，其余字母从左到右依次微微一颤
+        Row(
+            Modifier.clearAndSetSemantics { contentDescription = "PickSpark" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BOOT_WORD.forEachIndexed { i, ch ->
+                val isSpark = i >= 4
+                Text(
+                    text = ch.toString(),
+                    color = if (isSpark) ps.accent else ps.text,
+                    fontSize = 27.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.graphicsLayer {
+                        val t = clock.value
+                        val start = 0.18f + i * 0.0475f
+                        val p = ((t - start) / 0.275f).coerceIn(0f, 1f)
+                        val e = PsMotion.EaseOut.transform(p)
+                        alpha = e
+                        var sx = if (reduce) 1f else 0.90f + 0.10f * e
+                        var sy = sx
+                        var ty = if (reduce) 0f else (1f - e) * 18.dp.toPx()
+                        var rot = 0f
+                        if (!reduce) {
+                            val u = (t - BOOT_LAND_ALL) / BOOT_FINISH_DUR
+                            if (u > 0f && u < 1f) {
+                                val pose = if (i == 0) {
+                                    bootHopPose(u)
+                                } else {
+                                    val q = (u - (i - 1) * BOOT_SHAKE_STAGGER) / BOOT_SHAKE_DUR
+                                    if (q > 0f && q < 1f) bootShakePose(q) else null
+                                }
+                                if (pose != null) {
+                                    ty += pose.yDp.dp.toPx()
+                                    sx *= pose.sx
+                                    sy *= pose.sy
+                                    rot += pose.rot
+                                }
+                            }
+                        }
+                        scaleX = sx; scaleY = sy
+                        translationY = ty
+                        rotationZ = rot
+                    },
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        if (state.bootError.isNotEmpty()) {
+            Text("词库加载失败：${state.bootError}", color = ps.negative, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp))
+        } else {
+            AnimatedVisibility(
+                visible = introDone && !state.ready,
+                enter = fadeIn(tween(if (reduce) 60 else 180, easing = PsMotion.EaseOut)),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val tr = androidx.compose.animation.core.rememberInfiniteTransition(label = "boot")
+                    val x by tr.animateFloat(-0.3f, 1.3f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "x")
+                    Box(Modifier.width(132.dp).height(4.dp).clip(RoundedCornerShape(4.dp)).background(ps.fill)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(0.42f)
+                                .height(4.dp)
+                                .graphicsLayer { translationX = x * 132.dp.toPx() }
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ps.accent)
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(state.bootNote, color = ps.text3, fontSize = 12.5.sp)
+                }
+            }
         }
     }
 }
@@ -292,10 +619,10 @@ private fun BootScreen(state: AppState) {
 /* ==================== 顶栏 ==================== */
 
 @Composable
-private fun TopBar(state: AppState) {
+private fun TopBar(state: AppState, glassSource: BackdropSource? = null, modifier: Modifier = Modifier) {
     val ps = Ps
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+        modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         Column(Modifier.weight(1f)) {
@@ -316,12 +643,26 @@ private fun TopBar(state: AppState) {
                 else -> ps.text3
             }
             val apiText = if (state.hasApi()) (state.apiCfg.model.ifEmpty { "API" }) else "API 未配置"
+            val pillShape = if (glassSource != null) {
+                Modifier.glass(
+                    glassSource,
+                    GlassStyle(
+                        cornerRadius = 17.dp, blur = 5.dp,
+                        tint = if (ps.dark) Color(0x4D1C1C1E) else Color(0x66FFFFFF),
+                        saturation = 1.3f, lens = true, refractionHeight = 9.dp, refractionAmount = 9.dp,
+                        highlight = if (ps.dark) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.85f),
+                        highlightWidth = 0.7.dp, shadow = 5.dp,
+                        fallback = (if (ps.dark) Color(0xFF1C1C1E) else Color.White).copy(alpha = 0.97f),
+                    ),
+                )
+            } else {
+                Modifier.clip(RoundedCornerShape(17.dp)).background(ps.cardBrush)
+            }
             Row(
                 Modifier
                     .height(34.dp)
                     .pressClick(scaleDown = 0.95f) { state.sheet = Sheet.Api }
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(ps.cardBrush)
+                    .then(pillShape)
                     .padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -329,7 +670,7 @@ private fun TopBar(state: AppState) {
                 Spacer(Modifier.width(6.dp))
                 Text(apiText, color = ps.text2, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.width(72.dp))
             }
-            PsIconBtn(Icons.Rounded.Settings, onClick = { state.sheet = Sheet.Settings })
+            PsIconBtn(Icons.Rounded.Settings, glassSource = glassSource, onClick = { state.openSettings() })
         }
     }
 }
@@ -347,9 +688,11 @@ private val TABS = listOf(
 )
 
 @Composable
-fun BoxScope.TabBar(state: AppState) {
+fun BoxScope.TabBar(state: AppState, glassSource: BackdropSource? = null) {
     val ps = Ps
     val reduce = LocalReduceMotion.current
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
     var resultSeen by remember { mutableStateOf(false) }
     var dailySeenKey by remember { mutableStateOf("") }
     LaunchedEffect(state.tab, state.result?.ts) { if (state.tab == "results") resultSeen = true }
@@ -361,12 +704,21 @@ fun BoxScope.TabBar(state: AppState) {
     val dailyKey = state.daily.date + ":" + (state.daily.item?.id ?: 0)
     val hasNewDaily = state.daily.item != null && dailySeenKey != dailyKey && state.online
     val index = TABS.indexOfFirst { it.key == state.tab }.coerceAtLeast(0)
-    val pos by animateFloatAsState(
-        targetValue = index.toFloat(),
-        animationSpec = if (reduce) tween(120) else PsMotion.bouncy(),
-        label = "tabPos",
-    )
+    val indicator = remember { Animatable(index.toFloat()) }
+    var dragging by remember { mutableStateOf(false) }
+    var pendingTarget by remember { mutableIntStateOf(-1) }
+    var stretch by remember { mutableFloatStateOf(0f) }
     val containerShape = RoundedCornerShape(26.dp)
+
+    // 外部切换（点底栏 / 代码跳转）：弹簧跟随；拖拽松手由手势带初速度自己落位
+    LaunchedEffect(index) {
+        if (pendingTarget == index) {
+            pendingTarget = -1
+            return@LaunchedEffect
+        }
+        if (dragging) return@LaunchedEffect
+        indicator.animateTo(index.toFloat(), if (reduce) tween(140) else PsMotion.appleSpring(0.42f, 0.82f))
+    }
 
     Box(
         Modifier
@@ -376,20 +728,133 @@ fun BoxScope.TabBar(state: AppState) {
             .fillMaxWidth()
             .height(62.dp),
     ) {
-        Box(Modifier.matchParentSize().clip(containerShape).background(ps.tabBrush).border(1.dp, ps.tabBorder, containerShape))
+        if (glassSource != null) {
+            Box(
+                Modifier.matchParentSize().glass(
+                    glassSource,
+                    GlassStyle(
+                        cornerRadius = 26.dp, blur = 7.dp,
+                        tint = if (ps.dark) Color(0x661C1C1E) else Color(0x66FFFFFF),
+                        saturation = 1.35f, lens = true, refractionHeight = 22.dp, refractionAmount = 20.dp,
+                        dispersion = true,
+                        highlight = if (ps.dark) Color.White.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.88f),
+                        highlightWidth = 0.8.dp, shadow = 12.dp,
+                        fallback = (if (ps.dark) Color(0xFF1C1C1E) else Color.White).copy(alpha = 0.96f),
+                    ),
+                )
+            )
+        } else {
+            Box(Modifier.matchParentSize().clip(containerShape).background(ps.tabBrush).border(1.dp, ps.tabBorder, containerShape))
+        }
         BoxWithConstraints(Modifier.fillMaxSize().padding(4.dp)) {
             val slotPx = constraints.maxWidth / TABS.size.toFloat()
             val slotDp = with(LocalDensity.current) { slotPx.toDp() }
+            val maxIdx = (TABS.size - 1).toFloat()
+            val online = state.online
+            LaunchedEffect(slotPx) {
+                if (!indicator.isRunning) indicator.snapTo(index.toFloat())
+            }
+            val dragMod = Modifier.pointerInput(slotPx, online, index) {
+                val tracker = VelocityTracker()
+                fun finish(velocityPx: Float) {
+                    dragging = false
+                    stretch = 0f
+                    val projected = (indicator.value + projectFling(velocityPx, 0.99f) / slotPx).coerceIn(0f, maxIdx)
+                    val target = projected.roundToInt().coerceIn(0, TABS.lastIndex)
+                    val targetKey = TABS[target].key
+                    val blocked = targetKey == "daily" && !online
+                    val dest = if (blocked) index else target
+                    if (!blocked) {
+                        pendingTarget = target
+                        state.switchTab(targetKey)
+                    } else {
+                        state.switchTab(targetKey) // 弹出「当前未联网」提示，不切页
+                    }
+                    scope.launch {
+                        indicator.animateTo(
+                            dest.toFloat(),
+                            if (reduce) tween(140) else PsMotion.appleSpring(0.46f, 0.86f),
+                            initialVelocity = if (reduce) 0f else velocityPx / slotPx,
+                        )
+                        if (pendingTarget == dest) pendingTarget = -1
+                        if (!blocked) PsHaptics.confirm(view)
+                    }
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    tracker.resetTracking()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    val startX = down.position.x
+                    var active = false
+                    var startVal = 0f
+                    var lastSlot = -1
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        val dx = change.position.x - startX
+                        val dy = change.position.y - down.position.y
+                        if (!active) {
+                            if (abs(dx) > viewConfiguration.touchSlop && abs(dx) > abs(dy)) {
+                                active = true
+                                dragging = true
+                                // 没按在指示器上时先跳到手指所在槽位再跟手（同 olbyine 底栏手势）
+                                val onIndicator = abs(down.position.x - (indicator.value * slotPx + slotPx / 2f)) < slotPx / 2f
+                                val origin = ((down.position.x - slotPx / 2f) / slotPx).coerceIn(0f, maxIdx)
+                                startVal = if (onIndicator) indicator.value else origin
+                                if (abs(startVal - indicator.value) > 0.001f) scope.launch { indicator.snapTo(startVal) }
+                                lastSlot = startVal.roundToInt()
+                                stretch = if (reduce) 0f else 0.06f
+                            } else if (abs(dx) > viewConfiguration.touchSlop && abs(dy) > abs(dx)) {
+                                break // 竖向手势交给列表
+                            }
+                        }
+                        if (active) {
+                            change.consume()
+                            val raw = startVal + dx / slotPx
+                            val clamped = rubberbandClamp(raw, 0f, maxIdx, slotPx * 0.4f)
+                            scope.launch { indicator.snapTo(clamped) }
+                            val near = raw.roundToInt().coerceIn(0, TABS.lastIndex)
+                            if (near != lastSlot) {
+                                lastSlot = near
+                                if (!reduce) PsHaptics.tick(view)
+                            }
+                        }
+                    }
+                    if (active) finish(tracker.calculateVelocity().x)
+                }
+            }
+            val indicatorMod = if (glassSource != null) {
+                Modifier.glass(
+                    glassSource,
+                    GlassStyle(
+                        cornerRadius = 18.dp, blur = 3.dp,
+                        tint = ps.accent.copy(alpha = if (ps.dark) 0.24f else 0.14f),
+                        saturation = 1.35f, lens = true, refractionHeight = 14.dp, refractionAmount = 16.dp,
+                        dispersion = false,
+                        highlight = Color.White.copy(alpha = if (ps.dark) 0.55f else 0.85f),
+                        highlightWidth = 0.8.dp, shadow = 5.dp,
+                        fallback = (if (ps.dark) Color(0xFF1C1C1E) else Color.White).copy(alpha = 0.95f),
+                    ),
+                )
+            } else {
+                Modifier.clip(RoundedCornerShape(18.dp)).background(ps.tabActiveBg)
+            }
             Box(
                 Modifier
-                    .graphicsLayer { translationX = pos * slotPx }
+                    .graphicsLayer {
+                        translationX = indicator.value * slotPx
+                        val st = stretch
+                        scaleX = 1f + st
+                        scaleY = 1f - st * 0.35f
+                    }
                     .width(slotDp)
                     .fillMaxHeight()
                     .padding(horizontal = 2.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(ps.tabActiveBg)
+                    .then(indicatorMod)
             )
-            Row(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize().then(dragMod)) {
                 TABS.forEach { t ->
                     val active = state.tab == t.key
                     val offline = t.key == "daily" && !state.online
@@ -466,19 +931,17 @@ fun Badge(text: String, bg: Color) {
 /* ==================== 生成 Dock ==================== */
 
 @Composable
-private fun BoxScope.GenDock(state: AppState, modifier: Modifier) {
+private fun BoxScope.GenDock(state: AppState, glassSource: BackdropSource?, modifier: Modifier) {
     val ps = Ps
     val dens = when (state.settings.density) { "compact" -> "精简"; "complex" -> "复杂"; else -> "标准" }
     val neg = when (state.settings.neg) { "simple" -> "精简"; "off" -> "关"; else -> "完整" }
     val pol = if (state.settings.polish == "api") "API" else "模板"
     Column(modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            val chipShape = RoundedCornerShape(12.dp)
-            val chipMod = Modifier.clip(chipShape).background(ps.dockChipBg)
-            OptChip("密度", dens, chipMod, Modifier.weight(1f)) { state.sheet = Sheet.GenOptions }
-            OptChip("负向", neg, chipMod, Modifier.weight(1f)) { state.sheet = Sheet.GenOptions }
-            OptChip("润色", pol, chipMod, Modifier.weight(1f), highlight = if (state.settings.polish == "api") ps.accent else null) { state.sheet = Sheet.GenOptions }
-            OptChip("NSFW", if (state.settings.nsfwMode) "开" else "关", chipMod, Modifier.weight(1f), highlight = if (state.settings.nsfwMode) Color(0xFFFF453A) else null) { state.sheet = Sheet.GenOptions }
+            OptChip("密度", dens, glassSource, Modifier.weight(1f)) { state.sheet = Sheet.GenOptions }
+            OptChip("负向", neg, glassSource, Modifier.weight(1f)) { state.sheet = Sheet.GenOptions }
+            OptChip("润色", pol, glassSource, Modifier.weight(1f), highlight = if (state.settings.polish == "api") ps.accent else null) { state.sheet = Sheet.GenOptions }
+            OptChip("NSFW", if (state.settings.nsfwMode) "开" else "关", glassSource, Modifier.weight(1f), highlight = if (state.settings.nsfwMode) Color(0xFFFF453A) else null) { state.sheet = Sheet.GenOptions }
         }
         GenerateButton(state)
     }
@@ -488,10 +951,14 @@ private fun BoxScope.GenDock(state: AppState, modifier: Modifier) {
 private fun GenerateButton(state: AppState) {
     val ps = Ps
     val shape = RoundedCornerShape(18.dp)
-    // 缓慢扫过的高光（只重绘按钮自身）
-    val tr = androidx.compose.animation.core.rememberInfiniteTransition(label = "genSheen")
-    val sx by tr.animateFloat(-0.35f, 1.35f, infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Restart), label = "sx")
+    // 缓慢扫过的高光（只重绘按钮自身；被弹层盖住或系统减弱动画时停下）
     val reduce = LocalReduceMotion.current
+    val paused = LocalMotionPaused.current || reduce
+    val sx = if (paused) 0.6f else {
+        val tr = androidx.compose.animation.core.rememberInfiniteTransition(label = "genSheen")
+        val v by tr.animateFloat(-0.35f, 1.35f, infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Restart), label = "sx")
+        v
+    }
     Box(
         Modifier
             .fillMaxWidth()
@@ -504,7 +971,7 @@ private fun GenerateButton(state: AppState) {
             .clip(shape)
             .background(ps.genBrush),
     ) {
-        if (!reduce) {
+        if (!paused) {
             Canvas(Modifier.matchParentSize()) {
                 val x = sx * size.width
                 val band = size.width * 0.26f
@@ -531,14 +998,28 @@ private fun GenerateButton(state: AppState) {
 }
 
 @Composable
-private fun OptChip(label: String, value: String, chipMod: Modifier, modifier: Modifier = Modifier, highlight: Color? = null, onClick: () -> Unit) {
+private fun OptChip(label: String, value: String, glassSource: BackdropSource?, modifier: Modifier = Modifier, highlight: Color? = null, onClick: () -> Unit) {
     val ps = Ps
+    val base = modifier
+        .height(33.dp)
+        .pressClick(scaleDown = 0.94f) { onClick() }
+    val shaped = if (glassSource != null) {
+        base.glass(
+            glassSource,
+            GlassStyle(
+                cornerRadius = 12.dp, blur = 4.dp,
+                tint = if (ps.dark) Color(0x4D1C1C1E) else Color(0x59FFFFFF),
+                saturation = 1.3f, lens = true, refractionHeight = 8.dp, refractionAmount = 8.dp,
+                highlight = if (ps.dark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.80f),
+                highlightWidth = 0.65.dp, shadow = 4.dp,
+                fallback = ps.dockChipBg.copy(alpha = maxOf(ps.dockChipBg.alpha, 0.97f)),
+            ),
+        )
+    } else {
+        base.clip(RoundedCornerShape(12.dp)).background(ps.dockChipBg)
+    }
     Row(
-        modifier = modifier
-            .height(33.dp)
-            .pressClick(scaleDown = 0.94f) { onClick() }
-            .then(chipMod)
-            .padding(horizontal = 6.dp),
+        modifier = shaped.padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {

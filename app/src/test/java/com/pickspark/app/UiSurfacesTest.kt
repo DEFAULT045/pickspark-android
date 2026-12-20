@@ -3,6 +3,7 @@ package com.pickspark.app
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,7 +37,7 @@ class UiSurfacesTest {
         rule.waitForIdle()
         // 弹层（液态玻璃面板）
         listOf(
-            Sheet.Settings to "应用背景",
+            Sheet.Settings to "外观与动效",
             Sheet.StyleLib to "画风库",
             Sheet.GenOptions to "负向档位",
             Sheet.About to "应用仓库",
@@ -62,6 +63,38 @@ class UiSurfacesTest {
     }
 
     @Test
+    fun glassEnabledRendersMainSurfaces() {
+        waitText("词库")
+        val st = state()
+        rule.runOnUiThread {
+            st.updateSettings(st.settings.copy(glass = true))
+            val e = st.lib.first { it.cat == "服装" && st.colorPromptKind(it).isEmpty() && !it.nsfw }
+            st.toggleTag(e.en)
+            st.switchTab("selected")
+        }
+        // 液态玻璃底栏 + 生成 Dock chips
+        waitText("生成提示词", substring = true)
+        rule.waitForIdle()
+        // 设置 → 外观与动效 里的液态玻璃开关行
+        rule.runOnUiThread { st.sheet = Sheet.Settings }
+        waitText("外观与动效", 8000, substring = true)
+        rule.onNodeWithText("外观与动效").performClick()
+        waitText("液态玻璃", 8000, substring = true)
+        rule.waitForIdle()
+        rule.runOnUiThread { st.sheet = null }
+        rule.waitForIdle()
+        // 各页签切换
+        rule.runOnUiThread { st.switchTab("results") }
+        rule.waitForIdle()
+        rule.runOnUiThread { st.switchTab("draft") }
+        waitText("草稿与扩写", substring = true)
+        rule.runOnUiThread { st.switchTab("library") }
+        waitText("词库")
+        rule.runOnUiThread { st.updateSettings(st.settings.copy(glass = false)) }
+        rule.waitForIdle()
+    }
+
+    @Test
     fun backgroundImageSettingRendersAndClears() {
         waitText("词库")
         val st = state()
@@ -77,6 +110,8 @@ class UiSurfacesTest {
         waitText("词库")
         rule.waitForIdle()
         rule.runOnUiThread { st.sheet = Sheet.Settings }
+        waitText("外观与动效", 8000, substring = true)
+        rule.onNodeWithText("外观与动效").performClick()
         waitText("应用背景", 8000, substring = true)
         rule.waitForIdle()
         rule.runOnUiThread { st.sheet = null }
