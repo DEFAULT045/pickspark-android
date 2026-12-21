@@ -4,8 +4,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.pickspark.app.core.Daily
-import com.pickspark.app.core.DailyItem
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,22 +81,11 @@ class UiSmokeTest {
     }
 
     @Test
-    fun dailyAndMoreSheetsRender() {
+    fun moreSheetsRender() {
         waitText("词库")
         val st = state()
-        rule.runOnUiThread {
-            val item = DailyItem(
-                id = 1, imageUrl = "", pageUrl = "https://civitai.com/images/1", prompt = "1girl, solo, smile",
-                negativePrompt = "bad hands", steps = "28", cfg = "5", seed = "123456", sampler = "Euler a",
-                model = "MOSS", author = "tester", size = "1024x1024", likes = 42,
-            )
-            st.daily = st.daily.copy(date = Daily.todayKey(), period = "Week", pool = listOf(item), item = item, index = 0)
-            st.online = true
-            st.tab = "daily"
-        }
-        waitText("每日一图", substring = true)
-        rule.onNodeWithText("换一张").assertExists()
-        rule.onNodeWithText("复制全部").assertExists()
+        rule.runOnUiThread { if (st.sheet is Sheet.PrefModels) st.sheet = null }
+        rule.waitForIdle()
         // 其余弹层
         val e = rule.runOnUiThread {
             val tag = st.lib.first { it.cat == "服装" && st.colorPromptKind(it).isEmpty() && !it.nsfw }

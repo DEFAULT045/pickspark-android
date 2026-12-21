@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,6 +29,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,34 +46,45 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,7 +133,9 @@ import com.pickspark.app.AppState
 import com.pickspark.app.core.LORA_FILL_MS
 import com.pickspark.app.core.LORA_GROUPS
 import com.pickspark.app.core.LORA_PRESS_DELAY_MS
+import com.pickspark.app.core.LoraCombo
 import com.pickspark.app.core.LoraItem
+import com.pickspark.app.core.displayName
 import com.pickspark.app.core.filterLoras
 import com.pickspark.app.core.formatLoraCardSize
 import com.pickspark.app.core.formatLoraTotalSize
@@ -153,11 +169,23 @@ private sealed interface LoraPanel {
     data class Source(override val id: String) : LoraPanel
     data class Group(override val id: String) : LoraPanel
     data class Civitai(override val id: String) : LoraPanel
+    data class Rename(override val id: String) : LoraPanel
     data class Delete(override val id: String) : LoraPanel
+}
+
+/** Lora Manager 内的页面：主列表 / Lora 组合列表 / 新建组合（选 LoRA + 命名） */
+private enum class LoraPage { Main, Combos, AddCombo }
+
+private sealed interface ComboMenu {
+    val id: String
+    data class Menu(override val id: String) : ComboMenu
+    data class Rename(override val id: String) : ComboMenu
+    data class Delete(override val id: String) : ComboMenu
 }
 
 /* ==================== Lora Manager 主界面 ==================== */
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LoraManagerScreen(state: AppState) {
     val ps = Ps
@@ -165,6 +193,9 @@ fun LoraManagerScreen(state: AppState) {
     val scope = rememberCoroutineScope()
     val nav = WindowNavInset()
     val gridState = rememberLazyGridState()
+    val barScroll = rememberScrollState()
+    var page by remember { mutableStateOf(LoraPage.Main) }
+    var editingComboId by remember { mutableStateOf<String?>(null) }
 
     val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) state.importLoraFolder(uri, openManager = false)
@@ -174,6 +205,12 @@ fun LoraManagerScreen(state: AppState) {
         val id = albumFor
         albumFor = null
         if (uri != null && id != null) state.setLoraCoverFromUri(id, uri)
+    }
+    var comboAlbumFor by remember { mutableStateOf<String?>(null) }
+    val comboAlbumLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val id = comboAlbumFor
+        comboAlbumFor = null
+        if (uri != null && id != null) state.setLoraComboCoverFromUri(id, uri)
     }
 
     var panel by remember { mutableStateOf<LoraPanel?>(null) }
@@ -196,7 +233,7 @@ fun LoraManagerScreen(state: AppState) {
 
     fun dismissPanel() {
         val cur = panel
-        panel = if (cur is LoraPanel.Delete) LoraPanel.Action(cur.id) else null
+        panel = if (cur is LoraPanel.Delete || cur is LoraPanel.Rename) LoraPanel.Action(cur.id) else null
     }
 
     fun requestClose() {
@@ -213,9 +250,8 @@ fun LoraManagerScreen(state: AppState) {
         }
     }
 
-    fun openAlbum(id: String) {
+    fun launchAlbum(id: String) {
         albumFor = id
-        panel = null
         try {
             albumLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } catch (e: Exception) {
@@ -224,9 +260,32 @@ fun LoraManagerScreen(state: AppState) {
         }
     }
 
+    fun openAlbum(id: String) {
+        panel = null
+        launchAlbum(id)
+    }
+
+    fun openComboAlbum(id: String) {
+        comboAlbumFor = id
+        try {
+            comboAlbumLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (e: Exception) {
+            comboAlbumFor = null
+            state.toast("无法打开系统相册")
+        }
+    }
+
     BackHandler {
         if (closing || state.loraTriggerId != null) return@BackHandler
-        if (panel != null) dismissPanel() else requestClose()
+        when {
+            page == LoraPage.Main && panel != null -> dismissPanel()
+            page == LoraPage.AddCombo -> {
+                editingComboId = null
+                page = LoraPage.Combos
+            }
+            page == LoraPage.Combos -> page = LoraPage.Main
+            else -> requestClose()
+        }
     }
 
     val visible = remember(state.loras, state.loraGroup, state.loraQuery) {
@@ -236,6 +295,7 @@ fun LoraManagerScreen(state: AppState) {
         if (visible.isNotEmpty() && (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0)) {
             gridState.scrollToItem(0)
         }
+        if (barScroll.value > 0) barScroll.scrollTo(0)
     }
 
     Box(
@@ -246,132 +306,239 @@ fun LoraManagerScreen(state: AppState) {
                 alpha = enter.value
             }
     ) {
-        Column(
-            Modifier.fillMaxSize().statusBarsPadding().graphicsLayer {
-                if (Build.VERSION.SDK_INT >= 31) {
-                    val b = triggerBlur
-                    renderEffect = if (b > 0.05f) BlurEffect(b * density, b * density, TileMode.Clamp) else null
-                }
-            }
-        ) {
-            // 头部：左侧返回，右侧标题 Lora Manager
-            Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .shadow(
-                            6.dp, CircleShape,
-                            ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.14f),
-                        )
-                        .clip(CircleShape)
-                        .background(ps.cardBrush)
-                        .pressClick(enabled = !closing, scaleDown = 0.92f) { requestClose() }
-                        .semantics { contentDescription = "返回" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.ArrowBack, null, tint = ps.text, modifier = Modifier.size(19.dp))
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Text(
-                        "Lora Manager", color = ps.text, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.8).sp, lineHeight = 30.sp, maxLines = 1,
-                    )
-                    Text(
-                        "${visible.size} 个 LoRA · ${formatLoraTotalSize(visible.sumOf { it.size })}",
-                        color = ps.text3, fontSize = 11.5.sp, maxLines = 1,
-                        modifier = Modifier.padding(top = 3.dp),
-                    )
-                }
-            }
-
-            SearchBox(
-                value = state.loraQuery,
-                onChange = { state.loraQuery = it },
-                placeholder = "搜索 LoRA",
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp),
-            )
-
-            // 分组筛选：全部 + 六个可分配分组（带数量）
-            val counts = remember(state.loras) { loraGroupCounts(state.loras) }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                PsChip("全部", on = state.loraGroup.isEmpty(), suffix = "${state.loras.size}", mini = true) {
-                    state.loraGroup = ""
-                }
-                LORA_GROUPS.forEach { g ->
-                    PsChip(g, on = state.loraGroup == g, suffix = "${counts[g] ?: 0}", mini = true) {
-                        state.loraGroup = g
-                    }
-                }
-            }
-
-            if (visible.isEmpty()) {
-                LoraEmptyView(
-                    state = state,
-                    onReselect = {
-                        try {
-                            folderLauncher.launch(null)
-                        } catch (e: Exception) {
-                            state.toast("无法打开文件夹选择器")
+        when (page) {
+            LoraPage.Main -> {
+                Column(
+                    Modifier.fillMaxSize().statusBarsPadding().graphicsLayer {
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            val b = triggerBlur
+                            renderEffect = if (b > 0.05f) BlurEffect(b * density, b * density, TileMode.Clamp) else null
                         }
-                    },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    state = gridState,
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 11.dp),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = nav + 26.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    }
                 ) {
-                    itemsIndexed(visible, key = { _, item -> item.uri }) { index, item ->
-                        LoraCard(
-                            item = item,
-                            index = index,
-                            enabled = !closing && panel == null && state.loraTriggerId == null,
-                            selected = state.loraSelected.contains(item.uri),
-                            lock = pressLock,
-                            onBounds = { cardRects[item.uri] = it },
-                            onClick = { state.toggleLoraSelected(item.uri) },
-                            onLongPress = {
-                                if (!closing) {
-                                    panel = LoraPanel.Action(item.uri)
+                    // 头部：左侧返回 + Lora 组合入口，右侧标题 Lora Manager
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .shadow(
+                                    6.dp, CircleShape,
+                                    ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.14f),
+                                )
+                                .clip(CircleShape)
+                                .background(ps.cardBrush)
+                                .pressClick(enabled = !closing, scaleDown = 0.92f) { requestClose() }
+                                .semantics { contentDescription = "返回" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.ArrowBack, null, tint = ps.text, modifier = Modifier.size(19.dp))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .height(36.dp)
+                                .shadow(
+                                    4.dp, RoundedCornerShape(18.dp),
+                                    ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.10f),
+                                )
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(ps.cardBrush)
+                                .pressClick(enabled = !closing, scaleDown = 0.95f) {
+                                    panel = null
+                                    page = LoraPage.Combos
+                                }
+                                .semantics { contentDescription = "Lora 组合" }
+                                .padding(horizontal = 11.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Rounded.Collections, null, tint = ps.accent, modifier = Modifier.size(15.dp))
+                                Text("Lora 组合", color = ps.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                            Text(
+                                "Lora Manager", color = ps.text, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.8).sp, lineHeight = 30.sp, maxLines = 1,
+                            )
+                            Text(
+                                "${visible.size} 个 LoRA · ${formatLoraTotalSize(visible.sumOf { it.size })}",
+                                color = ps.text3, fontSize = 11.5.sp, maxLines = 1,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
+                    }
+
+                    // 搜索框 + 排版切换按钮（右侧）
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SearchBox(
+                            value = state.loraQuery,
+                            onChange = { state.loraQuery = it },
+                            placeholder = "搜索 LoRA",
+                            modifier = Modifier.weight(1f),
+                        )
+                        val compact = state.loraCompact
+                        Box(
+                            Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(if (compact) ps.accent else ps.fill)
+                                .pressClick(scaleDown = 0.92f) { state.loraCompact = !compact }
+                                .semantics { contentDescription = if (compact) "切换为卡片排版" else "切换为小横条排版" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (compact) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, null,
+                                tint = if (compact) Color.White else ps.text2,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    // 分组筛选：全部 + 六个可分配分组（带数量）
+                    val counts = remember(state.loras) { loraGroupCounts(state.loras) }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        PsChip("全部", on = state.loraGroup.isEmpty(), suffix = "${state.loras.size}", mini = true) {
+                            state.loraGroup = ""
+                        }
+                        LORA_GROUPS.forEach { g ->
+                            PsChip(g, on = state.loraGroup == g, suffix = "${counts[g] ?: 0}", mini = true) {
+                                state.loraGroup = g
+                            }
+                        }
+                    }
+
+                    if (visible.isEmpty()) {
+                        LoraEmptyView(
+                            state = state,
+                            onReselect = {
+                                try {
+                                    folderLauncher.launch(null)
+                                } catch (e: Exception) {
+                                    state.toast("无法打开文件夹选择器")
                                 }
                             },
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
+                    } else if (state.loraCompact) {
+                        // 小横条排版：只显示完整 LoRA 名称，横条宽度随名称长度延长
+                        Column(
+                            Modifier
+                                .weight(1f).fillMaxWidth().verticalScroll(barScroll)
+                                .padding(start = 16.dp, end = 16.dp, top = 11.dp, bottom = nav + 26.dp)
+                        ) {
+                            FlowRow(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                visible.forEachIndexed { index, item ->
+                                    LoraBarCard(
+                                        item = item,
+                                        index = index,
+                                        enabled = !closing && panel == null && state.loraTriggerId == null,
+                                        selected = state.loraSelected.contains(item.uri),
+                                        lock = pressLock,
+                                        onClick = { state.toggleLoraSelected(item.uri) },
+                                        onLongPress = {
+                                            if (!closing) panel = LoraPanel.Action(item.uri)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            state = gridState,
+                            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 11.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = nav + 26.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            itemsIndexed(visible, key = { _, item -> item.uri }) { index, item ->
+                                LoraCard(
+                                    item = item,
+                                    index = index,
+                                    enabled = !closing && panel == null && state.loraTriggerId == null,
+                                    selected = state.loraSelected.contains(item.uri),
+                                    lock = pressLock,
+                                    onBounds = { cardRects[item.uri] = it },
+                                    onClick = { state.toggleLoraSelected(item.uri) },
+                                    onLongPress = {
+                                        if (!closing) {
+                                            panel = LoraPanel.Action(item.uri)
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
+
+                LoraPanelHost(
+                    state = state,
+                    panel = panel,
+                    onDismiss = { dismissPanel() },
+                    onPanel = { panel = it },
+                    onOpenAlbum = { openAlbum(it) },
+                    onCivitaiPick = { id, url ->
+                        panel = null
+                        state.setLoraCoverFromUrl(id, url)
+                    },
+                    onTrigger = { id ->
+                        triggerFrom = cardRects[id] ?: Rect.Zero
+                        panel = null
+                        state.openLoraTrigger(id)
+                    },
+                )
+
             }
+
+            LoraPage.Combos -> LoraCombosScreen(
+                state = state,
+                onBack = { page = LoraPage.Main },
+                onAdd = {
+                    editingComboId = null
+                    page = LoraPage.AddCombo
+                },
+                onEditCombo = { id ->
+                    editingComboId = id
+                    page = LoraPage.AddCombo
+                },
+                onPickImage = { id -> openComboAlbum(id) },
+            )
+
+            LoraPage.AddCombo -> LoraComboAddScreen(
+                state = state,
+                editing = editingComboId?.let { id -> state.loraCombos.firstOrNull { it.id == id } },
+                onBack = {
+                    editingComboId = null
+                    page = LoraPage.Combos
+                },
+                onDone = {
+                    editingComboId = null
+                    page = LoraPage.Combos
+                },
+                onOpenAlbum = { id -> launchAlbum(id) },
+            )
         }
 
-        LoraPanelHost(
-            state = state,
-            panel = panel,
-            onDismiss = { dismissPanel() },
-            onPanel = { panel = it },
-            onOpenAlbum = { openAlbum(it) },
-            onCivitaiPick = { id, url ->
-                panel = null
-                state.setLoraCoverFromUrl(id, url)
-            },
-            onTrigger = { id ->
-                triggerFrom = cardRects[id] ?: Rect.Zero
-                panel = null
-                state.openLoraTrigger(id)
-            },
-        )
-
+        // 触发词全屏页：挂在根层，任意页面（主列表 / 组合 / 选 LoRA）长按打开都能覆盖全屏
         val ti = triggerItem
         if (ti != null) {
             LoraTriggerOverlay(
@@ -575,7 +742,7 @@ private fun LoraCard(
                 }
             }
             .semantics {
-                contentDescription = "${item.name}，${formatLoraCardSize(item.size)}，${if (selected) "已选择" else "未选择"}，长按管理"
+                contentDescription = "${item.displayName}，${formatLoraCardSize(item.size)}，${if (selected) "已选择" else "未选择"}，长按管理"
                 onClick(label = if (selected) "取消选择" else "选择") {
                     if (enabledNow.value) {
                         onClick()
@@ -679,7 +846,7 @@ private fun LoraCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                item.name,
+                item.displayName,
                 modifier = Modifier.weight(1f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -741,7 +908,7 @@ private fun BoxScope.LoraPanelHost(
         )
     }
 
-    val bottomVisible = panel != null && panel !is LoraPanel.Delete
+    val bottomVisible = panel != null && panel !is LoraPanel.Delete && panel !is LoraPanel.Rename
     AnimatedVisibility(
         visible = bottomVisible,
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -751,7 +918,7 @@ private fun BoxScope.LoraPanelHost(
             fadeOut(tween(if (reduce) 70 else 140)),
     ) {
         val cur = current
-        if (cur != null && cur !is LoraPanel.Delete) {
+        if (cur != null && cur !is LoraPanel.Delete && cur !is LoraPanel.Rename) {
             val item = state.loras.firstOrNull { it.uri == cur.id }
             if (item != null) {
                 when (cur) {
@@ -782,6 +949,28 @@ private fun BoxScope.LoraPanelHost(
                 onConfirm = {
                     onPanel(null)
                     state.deleteLora(cur.id)
+                },
+            )
+        }
+    }
+
+    val renameVisible = panel != null && panel is LoraPanel.Rename
+    AnimatedVisibility(
+        visible = renameVisible,
+        modifier = Modifier.align(Alignment.Center),
+        enter = fadeIn(tween(if (reduce) 90 else 140)) +
+            scaleIn(initialScale = 0.94f, animationSpec = PsMotion.bouncy()),
+        exit = fadeOut(tween(if (reduce) 70 else 120)) + scaleOut(targetScale = 0.96f, animationSpec = tween(120)),
+    ) {
+        val cur = current as? LoraPanel.Rename
+        val item = cur?.let { c -> state.loras.firstOrNull { it.uri == c.id } }
+        if (cur != null && item != null) {
+            RenameLoraDialog(
+                item = item,
+                onCancel = { onPanel(LoraPanel.Action(cur.id)) },
+                onConfirm = { newName ->
+                    onPanel(null)
+                    state.renameLora(cur.id, newName)
                 },
             )
         }
@@ -915,14 +1104,19 @@ private fun ActionSheetContent(item: LoraItem, onPanel: (LoraPanel?) -> Unit, on
     val red = Color(0xFFFF3B30)
     SheetBase {
         LoraSheetHead(
-            title = item.name,
-            sub = "${formatLoraCardSize(item.size)} · ${item.group.ifEmpty { "未分组" }}",
+            title = item.displayName,
+            sub = "${formatLoraCardSize(item.size)} · ${item.group.ifEmpty { "未分组" }}" + if (item.alias.isNotBlank()) " · 原名：${item.name}" else "",
         )
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 10.dp)) {
             LoraActionRow(
                 Icons.Rounded.Image, ps.accent, ps.accentSoft,
                 "选择/更换预览", "从系统相册或 Civitai 选择封面",
             ) { onPanel(LoraPanel.Source(item.uri)) }
+            SheetDivider()
+            LoraActionRow(
+                Icons.Rounded.Edit, Color(0xFF5856D6), Color(0xFF5856D6).copy(alpha = 0.16f),
+                "重命名", "只改应用内显示名称，不改源文件",
+            ) { onPanel(LoraPanel.Rename(item.uri)) }
             SheetDivider()
             LoraActionRow(
                 Icons.Rounded.Folder, orange, orange.copy(alpha = 0.16f),
@@ -957,7 +1151,7 @@ private fun SourceSheetContent(
     SheetBase {
         LoraSheetHead(
             title = "选择/更换预览",
-            sub = "${item.name} · 选择封面来源",
+            sub = "${item.displayName} · 选择封面来源",
         )
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 10.dp)) {
             LoraActionRow(
@@ -981,7 +1175,7 @@ private fun SourceSheetContent(
 private fun GroupSheetContent(state: AppState, item: LoraItem, onPanel: (LoraPanel?) -> Unit) {
     val ps = Ps
     SheetBase {
-        LoraSheetHead(title = "分组", sub = "为「${item.name}」选择分组")
+        LoraSheetHead(title = "分组", sub = "为「${item.displayName}」选择分组")
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
             LORA_GROUPS.forEach { g ->
                 val current = item.group == g
@@ -1281,6 +1475,1094 @@ private fun DeleteDialogContent(
                 contentAlignment = Alignment.Center,
             ) {
                 Text("删除", color = Color(0xFFFF3B30), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/* ==================== 小横条排版：只显示名称，宽度随名称延长 ==================== */
+
+@Composable
+private fun LoraBarCard(
+    item: LoraItem,
+    index: Int,
+    enabled: Boolean,
+    selected: Boolean,
+    lock: PressLock,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val ps = Ps
+    val reduce = LocalReduceMotion.current
+    val view = LocalView.current
+    val enabledNow = rememberUpdatedState(enabled)
+    val holdProg = remember { Animatable(0f) }
+    var pressed by remember { mutableStateOf(false) }
+    var filling by remember { mutableStateOf(false) }
+    var holdDone by remember { mutableStateOf(false) }
+    val enter = remember(item.uri) { Animatable(if (reduce) 1f else 0f) }
+
+    LaunchedEffect(item.uri) {
+        if (!reduce) {
+            if (index <= 30) delay(index * 16L)
+            enter.animateTo(1f, tween(PsMotion.ENTER_MS, easing = PsMotion.EaseOut))
+        }
+    }
+    LaunchedEffect(filling, holdDone) {
+        when {
+            filling -> holdProg.animateTo(1f, tween(LORA_FILL_MS.toInt(), easing = Easing { it * it }))
+            holdDone -> holdProg.snapTo(1f)
+            holdProg.value > 0f -> holdProg.animateTo(0f, tween(160, easing = PsMotion.EaseOut))
+        }
+    }
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            pressed = false
+            filling = false
+            holdDone = false
+            holdProg.snapTo(0f)
+        }
+    }
+    val pressScale by animateFloatAsState(if (pressed) 0.94f else 1f, PsMotion.press(), label = "loraBarPress")
+    val shape = RoundedCornerShape(17.dp)
+    val green = Color(0xFF34C759)
+
+    Box(
+        Modifier
+            .wrapContentWidth()
+            .height(34.dp)
+            .graphicsLayer {
+                val e = enter.value
+                alpha = e
+                translationY = (1f - e) * 10.dp.toPx()
+                val s = pressScale * (0.96f + 0.04f * e)
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0.5f, 0.5f)
+            }
+            .shadow(
+                4.dp, shape, clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.16f),
+            )
+            .clip(shape)
+            .background(ps.cardBrush)
+            .drawBehind {
+                if (selected) drawRect(green.copy(alpha = if (ps.dark) 0.34f else 0.22f))
+                // 长按染色：蓝色从左向右填充
+                val p = holdProg.value.coerceIn(0f, 1f)
+                if (p > 0f) {
+                    val w = size.width * p
+                    drawRect(
+                        color = ps.accent.copy(alpha = if (ps.dark) 0.40f else 0.30f),
+                        topLeft = Offset.Zero,
+                        size = Size(w, size.height),
+                    )
+                    if (p < 0.995f) {
+                        val lineW = 2.dp.toPx()
+                        drawRect(
+                            color = ps.accent.copy(alpha = 0.95f),
+                            topLeft = Offset((w - lineW).coerceAtLeast(0f), 0f),
+                            size = Size(lineW, size.height),
+                        )
+                    }
+                }
+            }
+            .border(
+                if (selected) 1.5.dp else 0.5.dp,
+                if (selected) green else ps.sepStrong,
+                shape,
+            )
+            .pointerInput(item.uri) {
+                val slop = viewConfiguration.touchSlop * 1.5f
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val owner = lock.owner
+                    if (!enabledNow.value || (owner != null && owner != item.uri)) {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id }
+                            if (ch == null || !ch.pressed) break
+                        }
+                        return@awaitEachGesture
+                    }
+                    lock.owner = item.uri
+                    pressed = true
+                    PsHaptics.tick(view)
+                    try {
+                        val early = withTimeoutOrNull(LORA_PRESS_DELAY_MS) { awaitLoraUpOrCancel(down, slop) }
+                        when {
+                            early == null -> {
+                                filling = true
+                                val during = withTimeoutOrNull(LORA_FILL_MS) { awaitLoraUpOrCancel(down, slop) }
+                                if (during == null) {
+                                    filling = false
+                                    holdDone = true
+                                    pressed = false
+                                    PsHaptics.confirm(view)
+                                    onLongPress()
+                                } else {
+                                    filling = false
+                                }
+                            }
+                            early == 2 -> {
+                                pressed = false
+                                PsHaptics.click(view)
+                                onClick()
+                            }
+                        }
+                    } finally {
+                        if (lock.owner == item.uri) lock.owner = null
+                        pressed = false
+                    }
+                }
+            }
+            .semantics {
+                contentDescription = "${item.displayName}，${if (selected) "已选择" else "未选择"}，长按管理"
+                onClick(label = if (selected) "取消选择" else "选择") {
+                    if (enabledNow.value) {
+                        onClick()
+                        true
+                    } else false
+                }
+                onLongClick(label = "长按管理") {
+                    if (enabledNow.value) {
+                        onLongPress()
+                        true
+                    } else false
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        // 只显示 LoRA 名称：单行不折行、不省略，横条宽度随名称长度延长
+        Text(
+            item.displayName,
+            color = ps.text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 13.dp),
+        )
+    }
+}
+
+/* ==================== 重命名 LoRA 弹窗 ==================== */
+
+@Composable
+private fun RenameLoraDialog(
+    item: LoraItem,
+    onCancel: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val ps = Ps
+    val shape = RoundedCornerShape(20.dp)
+    var text by remember(item.uri) { mutableStateOf(item.displayName) }
+    Column(
+        Modifier
+            .padding(horizontal = 16.dp)
+            .widthIn(max = 300.dp)
+            .fillMaxWidth()
+            .shadow(
+                24.dp, shape,
+                ambientColor = Color.Black.copy(alpha = 0.30f), spotColor = Color.Black.copy(alpha = 0.34f),
+            )
+            .clip(shape)
+            .background(ps.sheetBg.copy(alpha = 1f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 16.dp)) {
+            Text("重命名 LoRA", color = ps.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "只改变应用内显示名称，不会修改源文件名称。",
+                color = ps.text2, fontSize = 12.5.sp, lineHeight = 19.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+            PsInput(
+                value = text,
+                onChange = { text = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = "输入新的显示名称",
+                minHeight = 42.dp,
+                fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "源文件：${item.fileName}",
+                color = ps.text3, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(ps.sep))
+        val canSave = text.trim().isNotEmpty()
+        Row(Modifier.fillMaxWidth().height(46.dp)) {
+            Box(
+                Modifier.weight(1f).fillMaxHeight().pressClick(scaleDown = 0.97f) { onCancel() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("取消", color = ps.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+            Box(Modifier.width(0.5.dp).fillMaxHeight().background(ps.sep))
+            Box(
+                Modifier.weight(1f).fillMaxHeight().pressClick(enabled = canSave, scaleDown = 0.97f) {
+                    if (canSave) onConfirm(text)
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("保存", color = if (canSave) ps.accent else ps.text3, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/* ==================== Lora 组合 ==================== */
+
+private fun loraCoverModel(cover: String): Any? = when {
+    cover.isEmpty() -> null
+    cover.startsWith("http://") || cover.startsWith("https://") -> cover
+    else -> File(cover)
+}
+
+@Composable
+private fun ComboCover(
+    combo: LoraCombo,
+    members: List<LoraItem>,
+    modifier: Modifier = Modifier,
+) {
+    val ps = Ps
+    if (combo.cover.isNotEmpty()) {
+        AsyncImage(
+            model = remember(combo.cover) { loraCoverModel(combo.cover) },
+            contentDescription = "组合图片：${combo.name}",
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+        return
+    }
+    if (members.isEmpty()) {
+        Box(modifier.background(Brush.linearGradient(listOf(ps.fillStrong, ps.fill))))
+        return
+    }
+    // 成员封面从左到右等宽切分，每块各自 Crop 填充
+    Row(modifier) {
+        members.forEach { item ->
+            val model = remember(item.cover) { loraCoverModel(item.cover) }
+            Box(
+                Modifier.weight(1f).fillMaxHeight()
+                    .background(Brush.linearGradient(listOf(ps.fillStrong, ps.fill)))
+            ) {
+                if (model != null) {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComboCard(
+    combo: LoraCombo,
+    members: List<LoraItem>,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val ps = Ps
+    val green = Color(0xFF34C759)
+    val shape = RoundedCornerShape(22.dp)
+    val enabledNow = rememberUpdatedState(enabled)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 7f)
+            .shadow(
+                9.dp, shape, clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.16f), spotColor = Color.Black.copy(alpha = 0.20f),
+            )
+            .clip(shape)
+            .background(ps.fillStrong)
+            .pointerInput(combo.id, enabled) {
+                detectTapGestures(
+                    onTap = { if (enabledNow.value) onClick() },
+                    onLongPress = { if (enabledNow.value) onLongPress() },
+                )
+            }
+            .semantics {
+                contentDescription = "Lora 组合：${combo.name}，${if (selected) "已选择" else "未选择"}，长按管理"
+                onClick(label = if (selected) "取消选择" else "选择") {
+                    if (enabledNow.value) {
+                        onClick()
+                        true
+                    } else false
+                }
+                onLongClick(label = "组合选项") {
+                    if (enabledNow.value) {
+                        onLongPress()
+                        true
+                    } else false
+                }
+            }
+    ) {
+        ComboCover(combo = combo, members = members, modifier = Modifier.fillMaxSize())
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.45f to Color.Transparent,
+                    0.82f to Color.Black.copy(alpha = 0.50f),
+                    1f to Color.Black.copy(alpha = 0.72f),
+                )
+            )
+        )
+        if (selected) {
+            Box(Modifier.fillMaxSize().background(green.copy(alpha = if (ps.dark) 0.30f else 0.22f)))
+        }
+        Box(
+            Modifier.fillMaxSize().border(
+                if (selected) 2.5.dp else 1.dp,
+                if (selected) green else Color.White.copy(alpha = 0.30f),
+                shape,
+            )
+        )
+        if (selected) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(green)
+                    .semantics { contentDescription = "已选择标记" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+            }
+        }
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Text(
+                combo.name,
+                color = Color.White,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    shadow = Shadow(Color.Black.copy(alpha = 0.40f), Offset(0f, 1f), 8f),
+                ),
+            )
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${members.size} 个 LoRA",
+                    color = Color.White.copy(alpha = 0.92f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(
+                        color = Color.White.copy(alpha = 0.92f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                        shadow = Shadow(Color.Black.copy(alpha = 0.36f), Offset(0f, 1f), 6f),
+                    ),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    members.joinToString("、") { it.displayName },
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                    style = TextStyle(
+                        color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp,
+                        shadow = Shadow(Color.Black.copy(alpha = 0.36f), Offset(0f, 1f), 6f),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoraCombosScreen(
+    state: AppState,
+    onBack: () -> Unit,
+    onAdd: () -> Unit,
+    onEditCombo: (String) -> Unit,
+    onPickImage: (String) -> Unit,
+) {
+    val ps = Ps
+    val nav = WindowNavInset()
+    var menu by remember { mutableStateOf<ComboMenu?>(null) }
+    val menuCombo = menu?.let { m -> state.loraCombos.firstOrNull { it.id == m.id } }
+    var lastCombo by remember { mutableStateOf<LoraCombo?>(null) }
+    if (menuCombo != null) lastCombo = menuCombo
+    val cur = menuCombo ?: lastCombo
+
+    BackHandler(enabled = menu != null) {
+        menu = when (val m = menu) {
+            is ComboMenu.Rename -> ComboMenu.Menu(m.id)
+            is ComboMenu.Delete -> ComboMenu.Menu(m.id)
+            else -> null
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .shadow(
+                            6.dp, CircleShape,
+                            ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.14f),
+                        )
+                        .clip(CircleShape)
+                        .background(ps.cardBrush)
+                        .pressClick(scaleDown = 0.92f) { onBack() }
+                        .semantics { contentDescription = "返回" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.ArrowBack, null, tint = ps.text, modifier = Modifier.size(19.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Lora 组合", color = ps.text, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.8).sp, lineHeight = 30.sp, maxLines = 1,
+                    )
+                    Text(
+                        "${state.loraCombos.size} 个组合 · 选中后包含全部触发词",
+                        color = ps.text3, fontSize = 11.5.sp, maxLines = 1,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(ps.accent)
+                        .pressClick(scaleDown = 0.95f) { onAdd() }
+                        .semantics { contentDescription = "添加 Lora" }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.Add, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Text("添加 Lora", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+
+            if (state.loraCombos.isEmpty()) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        Modifier.size(62.dp).clip(RoundedCornerShape(20.dp)).background(ps.fill),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Collections, null, tint = ps.text3, modifier = Modifier.size(26.dp))
+                    }
+                    Spacer(Modifier.height(13.dp))
+                    Text("还没有 Lora 组合", color = ps.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "点击「添加 Lora」选择多个 LoRA 放进一个组合并命名；选中组合后生成提示词会包含组合内全部触发词。",
+                        color = ps.text3, fontSize = 11.5.sp, lineHeight = 19.sp, textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(15.dp))
+                    PsBtn("添加 Lora", kind = BtnKind.Primary, size = 1, icon = Icons.Rounded.Add) { onAdd() }
+                }
+            } else {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = nav + 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(state.loraCombos, key = { it.id }) { combo ->
+                        val members = remember(combo.members, state.loras) { state.loraComboMembers(combo) }
+                        ComboCard(
+                            combo = combo,
+                            members = members,
+                            selected = state.loraComboSelected == combo.id,
+                            enabled = menu == null,
+                            onClick = { state.toggleLoraComboSelected(combo.id) },
+                            onLongPress = { menu = ComboMenu.Menu(combo.id) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 长按菜单遮罩
+        AnimatedVisibility(
+            visible = menu != null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (ps.dark) 0.55f else 0.34f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        menu = when (val m = menu) {
+                            is ComboMenu.Rename -> ComboMenu.Menu(m.id)
+                            is ComboMenu.Delete -> ComboMenu.Menu(m.id)
+                            else -> null
+                        }
+                    }
+            )
+        }
+
+        // 底部操作菜单
+        AnimatedVisibility(
+            visible = menu is ComboMenu.Menu && cur != null,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            enter = slideInVertically(tween(280, easing = PsMotion.EaseOut)) { it } + fadeIn(tween(160)),
+            exit = slideOutVertically(tween(190, easing = PsMotion.EaseInOut)) { it } + fadeOut(tween(140)),
+        ) {
+            if (cur != null && menu is ComboMenu.Menu) {
+                ComboMenuSheet(
+                    combo = cur,
+                    memberCount = state.loraComboMembers(cur).size,
+                    onEditCombo = { menu = null; onEditCombo(cur.id) },
+                    onRename = { menu = ComboMenu.Rename(cur.id) },
+                    onPickImage = { menu = null; onPickImage(cur.id) },
+                    onDelete = { menu = ComboMenu.Delete(cur.id) },
+                )
+            }
+        }
+
+        // 重命名弹窗
+        AnimatedVisibility(
+            visible = menu is ComboMenu.Rename && cur != null,
+            modifier = Modifier.align(Alignment.Center),
+            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.94f, animationSpec = PsMotion.bouncy()),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.96f, animationSpec = tween(120)),
+        ) {
+            if (cur != null && menu is ComboMenu.Rename) {
+                ComboRenameDialog(
+                    combo = cur,
+                    onCancel = { menu = ComboMenu.Menu(cur.id) },
+                    onConfirm = { n -> state.renameLoraCombo(cur.id, n); menu = null },
+                )
+            }
+        }
+
+        // 删除确认弹窗
+        AnimatedVisibility(
+            visible = menu is ComboMenu.Delete && cur != null,
+            modifier = Modifier.align(Alignment.Center),
+            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.94f, animationSpec = PsMotion.bouncy()),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.96f, animationSpec = tween(120)),
+        ) {
+            if (cur != null && menu is ComboMenu.Delete) {
+                ComboDeleteDialog(
+                    combo = cur,
+                    memberCount = state.loraComboMembers(cur).size,
+                    onCancel = { menu = ComboMenu.Menu(cur.id) },
+                    onConfirm = { state.deleteLoraCombo(cur.id); menu = null },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComboMenuSheet(
+    combo: LoraCombo,
+    memberCount: Int,
+    onEditCombo: () -> Unit,
+    onRename: () -> Unit,
+    onPickImage: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val indigo = Color(0xFF5856D6)
+    val orange = Color(0xFFFF9F0A)
+    val red = Color(0xFFFF3B30)
+    SheetBase {
+        LoraSheetHead(title = combo.name, sub = "$memberCount 个 LoRA · 长按组合管理")
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 10.dp)) {
+            LoraActionRow(
+                Icons.Rounded.Tune, Ps.accent, Ps.accentSoft,
+                "更改组合", "在现有基础上增加或移除 LoRA",
+            ) { onEditCombo() }
+            SheetDivider()
+            LoraActionRow(
+                Icons.Rounded.Edit, indigo, indigo.copy(alpha = 0.16f),
+                "重命名组合", "只改变组合的显示名称",
+            ) { onRename() }
+            SheetDivider()
+            LoraActionRow(
+                Icons.Rounded.Image, orange, orange.copy(alpha = 0.16f),
+                "更换组合图片", "从系统相册选择一张图片替换拼接图",
+            ) { onPickImage() }
+            SheetDivider()
+            LoraActionRow(
+                Icons.Rounded.Delete, red, red.copy(alpha = 0.12f),
+                "删除此 Lora 组合", "只移除组合，不会删除组合里的 LoRA",
+                labelColor = red,
+            ) { onDelete() }
+        }
+    }
+}
+
+@Composable
+private fun ComboRenameDialog(
+    combo: LoraCombo,
+    onCancel: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val ps = Ps
+    val shape = RoundedCornerShape(20.dp)
+    var text by remember(combo.id) { mutableStateOf(combo.name) }
+    Column(
+        Modifier
+            .padding(horizontal = 16.dp)
+            .widthIn(max = 300.dp)
+            .fillMaxWidth()
+            .shadow(
+                24.dp, shape,
+                ambientColor = Color.Black.copy(alpha = 0.30f), spotColor = Color.Black.copy(alpha = 0.34f),
+            )
+            .clip(shape)
+            .background(ps.sheetBg.copy(alpha = 1f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 16.dp)) {
+            Text("重命名 Lora 组合", color = ps.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text("只改变组合的显示名称，不影响其中的 LoRA。", color = ps.text2, fontSize = 12.5.sp, lineHeight = 19.sp)
+            Spacer(Modifier.height(10.dp))
+            PsInput(
+                value = text,
+                onChange = { text = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = "输入组合名称",
+                minHeight = 42.dp,
+                fontSize = 14.sp,
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(ps.sep))
+        val canSave = text.trim().isNotEmpty()
+        Row(Modifier.fillMaxWidth().height(46.dp)) {
+            Box(
+                Modifier.weight(1f).fillMaxHeight().pressClick(scaleDown = 0.97f) { onCancel() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("取消", color = ps.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+            Box(Modifier.width(0.5.dp).fillMaxHeight().background(ps.sep))
+            Box(
+                Modifier.weight(1f).fillMaxHeight().pressClick(enabled = canSave, scaleDown = 0.97f) {
+                    if (canSave) onConfirm(text)
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("保存", color = if (canSave) ps.accent else ps.text3, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComboDeleteDialog(
+    combo: LoraCombo,
+    memberCount: Int,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val ps = Ps
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        Modifier
+            .padding(horizontal = 16.dp)
+            .widthIn(max = 288.dp)
+            .fillMaxWidth()
+            .shadow(
+                24.dp, shape,
+                ambientColor = Color.Black.copy(alpha = 0.30f), spotColor = Color.Black.copy(alpha = 0.34f),
+            )
+            .clip(shape)
+            .background(ps.sheetBg.copy(alpha = 1f))
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("删除此 Lora 组合？", color = ps.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "只会移除组合「${combo.name}」（$memberCount 个 LoRA），不会删除其中的 LoRA 或源文件。",
+                color = ps.text2, fontSize = 12.5.sp, lineHeight = 19.sp, textAlign = TextAlign.Center,
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(ps.sep))
+        Row(Modifier.fillMaxWidth().height(46.dp)) {
+            Box(
+                Modifier.weight(1f).fillMaxHeight().pressClick(scaleDown = 0.97f) { onCancel() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("取消", color = ps.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+            Box(Modifier.width(0.5.dp).fillMaxHeight().background(ps.sep))
+            Box(
+                Modifier.weight(1f).fillMaxHeight().pressClick(scaleDown = 0.97f) { onConfirm() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("删除", color = Color(0xFFFF3B30), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LoraComboAddScreen(
+    state: AppState,
+    editing: LoraCombo?,
+    onBack: () -> Unit,
+    onDone: () -> Unit,
+    onOpenAlbum: (String) -> Unit,
+) {
+    val ps = Ps
+    var name by remember(editing?.id) { mutableStateOf(editing?.name.orEmpty()) }
+    val picked = remember(editing?.id) {
+        mutableStateListOf<String>().apply { addAll(editing?.members.orEmpty()) }
+    }
+    var query by remember { mutableStateOf("") }
+    var group by remember { mutableStateOf("") }
+    val visible = remember(state.loras, group, query) { filterLoras(state.loras, group, query) }
+    val isEdit = editing != null
+
+    // LoRA 被删除后，从已选里同步移除
+    LaunchedEffect(state.loras) {
+        val known = state.loras.map { it.uri }.toSet()
+        if (picked.any { it !in known }) picked.retainAll { it in known }
+    }
+
+    // 长按管理：与主界面同一套面板（封面 / 重命名 / 分组 / 触发词 / 删除）
+    var panel by remember { mutableStateOf<LoraPanel?>(null) }
+    val pressLock = remember { PressLock() }
+    val cardRects = remember { mutableStateMapOf<String, Rect>() }
+    var triggerFrom by remember { mutableStateOf(Rect.Zero) }
+    fun dismissPanel() {
+        val cur = panel
+        panel = if (cur is LoraPanel.Delete || cur is LoraPanel.Rename) LoraPanel.Action(cur.id) else null
+    }
+    BackHandler(enabled = panel != null) { dismissPanel() }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .shadow(
+                            6.dp, CircleShape,
+                            ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.14f),
+                        )
+                        .clip(CircleShape)
+                        .background(ps.cardBrush)
+                        .pressClick(scaleDown = 0.92f) { onBack() }
+                        .semantics { contentDescription = "返回" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.ArrowBack, null, tint = ps.text, modifier = Modifier.size(19.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (isEdit) "更改 Lora 组合" else "添加 Lora",
+                        color = ps.text, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.8).sp, lineHeight = 30.sp, maxLines = 1,
+                    )
+                    Text(
+                        if (isEdit) "在「${editing?.name.orEmpty()}」基础上增减 LoRA"
+                        else "选择多个 LoRA 放进一个组合，并给组合命名",
+                        color = ps.text3, fontSize = 11.5.sp, maxLines = 1,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+
+            PsInput(
+                value = name,
+                onChange = { name = it },
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp),
+                placeholder = "组合名称（必填）",
+            )
+
+            SearchBox(
+                value = query,
+                onChange = { query = it },
+                placeholder = "搜索 LoRA",
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
+            )
+
+            // 分组筛选：全部 + 可分配分组（带数量）
+            val counts = remember(state.loras) { loraGroupCounts(state.loras) }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                PsChip("全部", on = group.isEmpty(), suffix = "${state.loras.size}", mini = true) { group = "" }
+                LORA_GROUPS.forEach { g ->
+                    PsChip(g, on = group == g, suffix = "${counts[g] ?: 0}", mini = true) { group = g }
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 11.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("已选 ${picked.size} 个 LoRA", color = ps.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (picked.isEmpty()) "点击下方 LoRA 选择，长按可管理" else "按选择顺序组成组合 · 长按可管理",
+                    color = ps.text3, fontSize = 11.5.sp, maxLines = 1,
+                )
+            }
+
+            if (state.loras.isEmpty()) {
+                EmptyHint("还没有 LoRA", "请先返回 Lora Manager 导入 LoRA 文件夹。", Modifier.weight(1f).fillMaxWidth())
+            } else if (visible.isEmpty()) {
+                EmptyHint(
+                    if (query.isNotBlank()) "没有找到这个 LoRA" else "「$group」分组还没有 LoRA",
+                    "换个关键词或分组试试。",
+                    Modifier.weight(1f).fillMaxWidth(),
+                )
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    itemsIndexed(visible, key = { _, item -> item.uri }) { _, item ->
+                        val idx = picked.indexOf(item.uri)
+                        ComboPickCard(
+                            item = item,
+                            pickedIndex = idx,
+                            enabled = panel == null,
+                            lock = pressLock,
+                            onBounds = { cardRects[item.uri] = it },
+                            onClick = {
+                                // 点击瞬间按当前已选状态判断增减，避免多次点击时用到旧序号
+                                if (picked.contains(item.uri)) picked.remove(item.uri) else picked.add(item.uri)
+                            },
+                            onLongPress = {
+                                if (panel == null) panel = LoraPanel.Action(item.uri)
+                            },
+                        )
+                    }
+                }
+            }
+
+            Box(
+                Modifier.fillMaxWidth().navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
+            ) {
+                val count = picked.size
+                val label = when {
+                    isEdit && count == 0 -> "保存更改"
+                    isEdit -> "保存更改（$count）"
+                    count == 0 -> "创建 Lora 组合"
+                    else -> "创建 Lora 组合（$count）"
+                }
+                PsBtn(
+                    text = label,
+                    kind = BtnKind.Primary,
+                    enabled = name.trim().isNotEmpty() && count > 0,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val ok = if (editing != null) {
+                        state.updateLoraCombo(editing.id, name, picked.toList())
+                    } else {
+                        state.addLoraCombo(name, picked.toList())
+                    }
+                    if (ok) onDone()
+                }
+            }
+        }
+
+        LoraPanelHost(
+            state = state,
+            panel = panel,
+            onDismiss = { dismissPanel() },
+            onPanel = { panel = it },
+            onOpenAlbum = { id ->
+                panel = null
+                onOpenAlbum(id)
+            },
+            onCivitaiPick = { id, url ->
+                panel = null
+                state.setLoraCoverFromUrl(id, url)
+            },
+            onTrigger = { id ->
+                triggerFrom = cardRects[id] ?: Rect.Zero
+                panel = null
+                state.openLoraTrigger(id)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ComboPickCard(
+    item: LoraItem,
+    pickedIndex: Int,
+    enabled: Boolean,
+    lock: PressLock,
+    onBounds: (Rect) -> Unit,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val ps = Ps
+    val view = LocalView.current
+    val green = Color(0xFF34C759)
+    val shape = RoundedCornerShape(16.dp)
+    val selected = pickedIndex >= 0
+    val enabledNow = rememberUpdatedState(enabled)
+    // pointerInput(item.uri) 不会因重组重启，必须通过 rememberUpdatedState 读取最新回调（避免捕获过期的选中序号）
+    val onClickNow = rememberUpdatedState(onClick)
+    val onLongPressNow = rememberUpdatedState(onLongPress)
+    var pressed by remember { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(if (pressed) 0.955f else 1f, PsMotion.press(), label = "comboPickPress")
+    val model = remember(item.cover) { loraCoverModel(item.cover) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(3f / 4f)
+            .onGloballyPositioned { onBounds(it.boundsInRoot()) }
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+                transformOrigin = TransformOrigin(0.5f, 0.5f)
+            }
+            .clip(shape)
+            .background(ps.fill)
+            .pointerInput(item.uri) {
+                val slop = viewConfiguration.touchSlop * 1.5f
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val owner = lock.owner
+                    if (!enabledNow.value || (owner != null && owner != item.uri)) {
+                        // 其他 LoRA 正被按住，或当前不可操作：吃掉这次手势直到抬起
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id }
+                            if (ch == null || !ch.pressed) break
+                        }
+                        return@awaitEachGesture
+                    }
+                    lock.owner = item.uri
+                    pressed = true
+                    PsHaptics.tick(view)
+                    try {
+                        val early = withTimeoutOrNull(LORA_PRESS_DELAY_MS) { awaitLoraUpOrCancel(down, slop) }
+                        when (early) {
+                            2 -> {
+                                pressed = false
+                                PsHaptics.click(view)
+                                onClickNow.value()
+                            }
+                            null -> {
+                                pressed = false
+                                PsHaptics.confirm(view)
+                                onLongPressNow.value()
+                            }
+                        }
+                    } finally {
+                        if (lock.owner == item.uri) lock.owner = null
+                        pressed = false
+                    }
+                }
+            }
+            .semantics {
+                contentDescription = "${item.displayName}，${if (selected) "已选择" else "未选择"}，长按管理"
+                onClick(label = if (selected) "取消选择" else "选择") {
+                    if (enabledNow.value) {
+                        onClick()
+                        true
+                    } else false
+                }
+                onLongClick(label = "长按管理") {
+                    if (enabledNow.value) {
+                        onLongPress()
+                        true
+                    } else false
+                }
+            },
+    ) {
+        if (model != null) {
+            AsyncImage(
+                model = model,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.55f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.66f),
+                )
+            )
+        )
+        if (selected) {
+            Box(Modifier.fillMaxSize().background(green.copy(alpha = if (ps.dark) 0.30f else 0.22f)))
+        }
+        Box(
+            Modifier.fillMaxSize().border(
+                if (selected) 2.dp else 0.5.dp,
+                if (selected) green else Color.White.copy(alpha = 0.30f),
+                shape,
+            )
+        )
+        Text(
+            item.displayName,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 14.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).padding(7.dp),
+        )
+        if (selected) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(5.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(green),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("${pickedIndex + 1}", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

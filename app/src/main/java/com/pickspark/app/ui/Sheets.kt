@@ -71,6 +71,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -88,7 +89,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Label
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -186,6 +186,9 @@ class SheetDragState(
 }
 
 val LocalSheetDrag = compositionLocalOf<SheetDragState?> { null }
+
+/** 设置页在全屏设置界面（顶部下拉功能面板 → 设置）里时复用同一套内容，由 SheetPanel 切换为全屏布局 */
+internal val LocalFullPanel = compositionLocalOf { false }
 
 private fun Modifier.sheetDrag(drag: SheetDragState): Modifier = this.pointerInput(drag) {
     val tracker = VelocityTracker()
@@ -297,6 +300,13 @@ fun SheetPanel(
     lazyContent: (LazyListScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
+    if (LocalFullPanel.current) {
+        FullPanelLayout(
+            title = title, kicker = kicker, onBack = onBack, onClose = onClose,
+            foot = foot, lazyContent = lazyContent, content = content,
+        )
+        return
+    }
     val ps = Ps
     val drag = LocalSheetDrag.current
     val cfg = LocalConfiguration.current
@@ -363,6 +373,70 @@ fun SheetPanel(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) { if (foot != null) foot() }
+        }
+    }
+}
+
+/** 全屏设置页容器：返回 / 关闭 / 标题 + 可滚动内容 + 底部操作栏，外观与弹层设置页共用 */
+@Composable
+private fun FullPanelLayout(
+    title: String,
+    kicker: String,
+    onBack: (() -> Unit)?,
+    onClose: (() -> Unit)?,
+    foot: (@Composable RowScope.() -> Unit)?,
+    lazyContent: (LazyListScope.() -> Unit)?,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val ps = Ps
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) {
+                Box(
+                    Modifier.size(38.dp).pressClick(scaleDown = 0.9f) { onBack() }
+                        .clip(CircleShape).background(ps.cardBrush)
+                        .border(0.6.dp, ps.sep, CircleShape)
+                        .semantics { contentDescription = "返回" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.ArrowBack, null, tint = ps.text, modifier = Modifier.size(19.dp)) }
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                if (kicker.isNotEmpty()) {
+                    Text(kicker, color = ps.text3, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp, modifier = Modifier.padding(bottom = 2.dp))
+                }
+                Text(title, color = ps.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp, lineHeight = 28.sp)
+            }
+            if (onClose != null) {
+                Box(
+                    Modifier.size(34.dp).pressClick(scaleDown = 0.9f) { onClose() }
+                        .clip(CircleShape).background(ps.fill)
+                        .semantics { contentDescription = "关闭" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Close, null, tint = ps.text2, modifier = Modifier.size(18.dp)) }
+            }
+        }
+        if (lazyContent != null) {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp),
+            ) { lazyContent() }
+        } else {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp),
+                content = content,
+            )
+        }
+        if (foot != null) {
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(ps.sep))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) { foot() }
         }
     }
 }
@@ -714,7 +788,7 @@ private fun UpdateSheet(state: AppState, s: Sheet.Update) {
                 Text(u.notes, color = ps.text2, fontSize = 12.5.sp, lineHeight = 21.sp)
             }
         }
-        Text("安装包来自 GitHub Releases，下载后覆盖安装即可，本机词库与设置会保留；也可在「设置 → 关于 PickSpark」里随时手动检查更新。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+        Text("安装包来自 GitHub Releases，下载后覆盖安装即可，本机词库与设置会保留；也可在「功能面板 → 设置 → 应用与更新 → 关于 PickSpark」里随时手动检查更新。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
     }
 }
 
@@ -890,7 +964,7 @@ private fun AboutSheet(state: AppState) {
                 Text("v$APP_VERSION", color = ps.text3, fontSize = 12.sp)
             }
             Text(
-                "AI 绘画提示词工作台：离线词库、颜色归组与多模型提示词生成，附带 Civitai 每日一图、Safebooru 标签预览图和可选的 OpenAI 兼容 API 润色。纯本机运行，无账号、无云端同步。",
+                "AI 绘画提示词工作台：离线词库、颜色归组与多模型提示词生成，附带 LoRA Manager 与全屏触发词页、个人「我的」标签组合、复制提示词并打开 Nightmare、Safebooru 标签预览图和可选的 OpenAI 兼容 API 润色。纯本机运行，无账号、无云端同步。",
                 color = ps.text2, fontSize = 13.sp, lineHeight = 22.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
             )
         }
@@ -919,7 +993,7 @@ private fun AboutSheet(state: AppState) {
             AboutRow("当前版本", "v$APP_VERSION")
             AboutRow("开源许可", "MIT（第三方组件遵循各自许可）")
             AboutRow("内容", "词库 18,296 · 角色 3,030 · 作品 356 · 画风 50")
-            AboutRow("联网功能", "Civitai 每日一图 · Safebooru 预览图 · 可选 AI 接口")
+            AboutRow("联网功能", "Civitai LoRA 封面搜索 · Safebooru 预览图 · 可选 AI 接口")
         }
         SectionLabel("检查更新", Modifier.padding(start = 0.dp))
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
@@ -1012,7 +1086,6 @@ private fun SettingsSheet(state: AppState) {
             "appearance" -> AppearanceSettingsPage(state)
             "prompt" -> PromptSettingsPage(state)
             "content" -> ContentSettingsPage(state)
-            "daily" -> DailySettingsPage(state)
             "app" -> AppSettingsPage(state)
             else -> SettingsRootPage(state)
         }
@@ -1021,7 +1094,7 @@ private fun SettingsSheet(state: AppState) {
 
 /* 设置首页：手机式分类列表，点开进入子界面 */
 @Composable
-private fun SettingsRootPage(state: AppState) {
+internal fun SettingsRootPage(state: AppState) {
     val ps = Ps
     val st = state.settings
     val modeTxt = when (st.colorMode) { "light" -> "浅色"; "dark" -> "深色"; else -> "跟随系统" }
@@ -1042,20 +1115,15 @@ private fun SettingsRootPage(state: AppState) {
             "NSFW ${if (st.showNsfw) "已开启" else "已隐藏"} · 预览图缓存${if (st.previewCache) "开" else "关"}",
         ),
         SettingsCat(
-            "daily", "每日一图", "每日推送提醒、推送时间、Civitai 密钥",
-            Icons.Rounded.Notifications, Color(0xFFFF375F),
-            if (st.dailyNotify) "每天 ${st.dailyTime} 提醒" else "推送提醒已关闭",
-        ),
-        SettingsCat(
-            "app", "应用与更新", "启动检查更新、关于 PickSpark、API 接入",
+            "app", "应用与更新", "启动检查更新、关于 PickSpark、Civitai 密钥、API 接入",
             Icons.Rounded.Settings, Color(0xFF8E8E93),
             "v$APP_VERSION · 启动检查更新${if (st.checkUpdate) "开" else "关"}",
         ),
     )
     SheetPanel(
         state, title = "设置", kicker = "SETTINGS", tall = true,
-        onClose = { state.sheet = null },
-        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
+        onClose = { state.closeSettingsSurface() },
+        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.closeSettingsSurface() } },
     ) {
         Text("按分类进入子界面，逐项调整。", color = ps.text3, fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).clip(RoundedCornerShape(16.dp))) {
@@ -1086,21 +1154,21 @@ private fun SettingsRootPage(state: AppState) {
             }
         }
         Text(
-            "PickSpark v$APP_VERSION · 基于 Overstar66/prompt-workbench（MIT）重构 · 更多来源见「关于 PickSpark」\n离线词库 18,296 条 · 角色 3,030 · 每日一图（Civitai API） · 标签预览图（Safebooru，按需联网）。\n纯本机运行，无账号无云端同步。",
+            "PickSpark v$APP_VERSION · 基于 Overstar66/prompt-workbench（MIT）重构 · 更多来源见「关于 PickSpark」\n离线词库 18,296 条 · 角色 3,030 · LoRA 触发词与「我的」标签 · 标签预览图（Safebooru，按需联网）。\n纯本机运行，无账号无云端同步。",
             color = ps.text3, fontSize = 11.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp),
         )
     }
 }
 
 @Composable
-private fun AppearanceSettingsPage(state: AppState) {
+internal fun AppearanceSettingsPage(state: AppState) {
     val ps = Ps
     val st = state.settings
     SheetPanel(
         state, title = "外观与动效", kicker = "APPEARANCE & MOTION", tall = true,
         onBack = { state.settingsPage = "root" },
-        onClose = { state.sheet = null },
-        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
+        onClose = { state.closeSettingsSurface() },
+        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.closeSettingsSurface() } },
     ) {
         SectionLabel("显示", Modifier.padding(top = 0.dp, start = 0.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 12.dp)) {
@@ -1139,14 +1207,14 @@ private fun AppearanceSettingsPage(state: AppState) {
 }
 
 @Composable
-private fun PromptSettingsPage(state: AppState) {
+internal fun PromptSettingsPage(state: AppState) {
     val ps = Ps
     val st = state.settings
     SheetPanel(
         state, title = "提示词与模型", kicker = "PROMPT & MODELS", tall = true,
         onBack = { state.settingsPage = "root" },
-        onClose = { state.sheet = null },
-        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
+        onClose = { state.closeSettingsSurface() },
+        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.closeSettingsSurface() } },
     ) {
         SectionLabel("提示词模型", Modifier.padding(top = 0.dp, start = 0.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).clip(RoundedCornerShape(16.dp))) {
@@ -1192,7 +1260,7 @@ private fun PromptSettingsPage(state: AppState) {
 }
 
 @Composable
-private fun ContentSettingsPage(state: AppState) {
+internal fun ContentSettingsPage(state: AppState) {
     val ps = Ps
     val st = state.settings
     var pvStat by remember { mutableStateOf("正在统计…") }
@@ -1200,8 +1268,8 @@ private fun ContentSettingsPage(state: AppState) {
     SheetPanel(
         state, title = "标签与内容", kicker = "TAGS & CONTENT", tall = true,
         onBack = { state.settingsPage = "root" },
-        onClose = { state.sheet = null },
-        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
+        onClose = { state.closeSettingsSurface() },
+        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.closeSettingsSurface() } },
     ) {
         SectionLabel("内容安全", Modifier.padding(top = 0.dp, start = 0.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 4.dp)) {
@@ -1210,7 +1278,7 @@ private fun ContentSettingsPage(state: AppState) {
                     state.openConfirm("开启 NSFW 标签显示？", "词库将显示成人向 / R18 标签，请确认你已成年并接受相关内容。") {
                         state.updateSettings(state.settings.copy(showNsfw = true))
                         state.toast("已开启 NSFW 标签显示", 1300)
-                        state.sheet = Sheet.Settings
+                        if (!state.fullSettings) state.sheet = Sheet.Settings
                     }
                 } else {
                     state.updateSettings(st.copy(showNsfw = false))
@@ -1240,64 +1308,14 @@ private fun ContentSettingsPage(state: AppState) {
 }
 
 @Composable
-private fun DailySettingsPage(state: AppState) {
-    val ps = Ps
-    val st = state.settings
-    var dailyTime by remember(st.dailyTime) { mutableStateOf(st.dailyTime) }
-    var civitaiKey by remember { mutableStateOf(st.civitaiKey) }
-    SheetPanel(
-        state, title = "每日一图", kicker = "DAILY & NOTIFICATIONS", tall = true,
-        onBack = { state.settingsPage = "root" },
-        onClose = { state.sheet = null },
-        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
-    ) {
-        SectionLabel("推送与数据源", Modifier.padding(top = 0.dp, start = 0.dp))
-        Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 4.dp)) {
-            SettingSwitchRow("每日推送提醒", "每天定时发一条本机通知，提醒查看今日随机图片与提示词。", st.dailyNotify) { on ->
-                state.updateSettings(state.settings.copy(dailyNotify = on))
-                state.syncDailyNotify()
-                if (on) state.toast("已开启：每天 ${state.settings.dailyTime} 提醒", 1300) else state.toast("已关闭每日推送提醒", 1300)
-            }
-            Box(Modifier.fillMaxWidth().height(0.5.dp).background(ps.sep))
-            Column(Modifier.padding(vertical = 10.dp)) {
-                Text("推送时间", color = ps.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(110.dp)) {
-                        PsInput(dailyTime, { v -> dailyTime = v; if (Regex("^\\d{2}:\\d{2}$").matches(v)) {
-                            val hh = v.substring(0, 2).toIntOrNull() ?: 99; val mm = v.substring(3, 5).toIntOrNull() ?: 99
-                            if (hh in 0..23 && mm in 0..59) { state.updateSettings(state.settings.copy(dailyTime = v)); state.syncDailyNotify() }
-                        } }, placeholder = "09:00")
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Text("Android 省电策略可能让通知延迟几分钟。需在系统里允许本应用通知。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
-                }
-            }
-            Box(Modifier.fillMaxWidth().height(0.5.dp).background(ps.sep))
-            Column(Modifier.padding(vertical = 10.dp)) {
-                Text("Civitai API 密钥（可选）", color = ps.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
-                PsInput(civitaiKey, { civitaiKey = it }, placeholder = "粘贴 Civitai API Key", password = true)
-                Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("不填也能用（仅全年龄内容）；填写后候选池放宽到 Soft 级并提高接口限额。密钥只保存在本机。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(8.dp))
-                    PsBtn("保存", size = 2) {
-                        state.updateSettings(state.settings.copy(civitaiKey = civitaiKey.trim()))
-                        state.toast(if (civitaiKey.trim().isNotEmpty()) "Civitai 密钥已保存" else "已清除 Civitai 密钥", 1300)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AppSettingsPage(state: AppState) {
+internal fun AppSettingsPage(state: AppState) {
     val ps = Ps
     val st = state.settings
     SheetPanel(
         state, title = "应用与更新", kicker = "APP & UPDATE", tall = true,
         onBack = { state.settingsPage = "root" },
-        onClose = { state.sheet = null },
-        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.sheet = null } },
+        onClose = { state.closeSettingsSurface() },
+        foot = { PsBtn("完成", kind = BtnKind.Primary, modifier = Modifier.weight(1f)) { state.closeSettingsSurface() } },
     ) {
         SectionLabel("更新", Modifier.padding(top = 0.dp, start = 0.dp))
         Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 4.dp)) {
@@ -1308,12 +1326,27 @@ private fun AppSettingsPage(state: AppState) {
             }
         }
 
+        SectionLabel("Civitai 数据源（可选）")
+        Column(Modifier.fillMaxWidth().psCard(16.dp).padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text("Civitai API 密钥", color = ps.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
+            var civitaiKey by remember { mutableStateOf(st.civitaiKey) }
+            PsInput(civitaiKey, { civitaiKey = it }, placeholder = "粘贴 Civitai API Key", password = true)
+            Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("用于 LoRA 封面的 Civitai 搜索与候选池（不填也能用，仅全年龄内容；填写后放宽到 Soft 级并提高限额）。密钥只保存在本机。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                PsBtn("保存", size = 2) {
+                    state.updateSettings(state.settings.copy(civitaiKey = civitaiKey.trim()))
+                    state.toast(if (civitaiKey.trim().isNotEmpty()) "Civitai 密钥已保存" else "已清除 Civitai 密钥", 1300)
+                }
+            }
+        }
+
         SectionLabel("关于与接入")
         PsBtn("关于 PickSpark", modifier = Modifier.fillMaxWidth(), kind = BtnKind.Fill) { state.sheet = Sheet.About }
         Spacer(Modifier.height(8.dp))
         PsBtn("API 接入（可选）", modifier = Modifier.fillMaxWidth(), kind = BtnKind.Fill) { state.sheet = Sheet.Api }
         Text(
-            "PickSpark v$APP_VERSION · 基于 Overstar66/prompt-workbench（MIT）重构 · 更多来源见「关于 PickSpark」\n离线词库 18,296 条 · 角色 3,030 · 颜色归组 160 组 · 每日一图（Civitai API） · 标签预览图（Safebooru，按需联网）。\n纯本机运行，无账号无云端同步。",
+            "PickSpark v$APP_VERSION · 基于 Overstar66/prompt-workbench（MIT）重构 · 更多来源见「关于 PickSpark」\n离线词库 18,296 条 · 角色 3,030 · 颜色归组 160 组 · LoRA 触发词与「我的」标签 · 标签预览图（Safebooru，按需联网）。\n纯本机运行，无账号无云端同步。",
             color = ps.text3, fontSize = 11.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 10.dp),
         )
     }

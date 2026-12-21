@@ -13,8 +13,8 @@ android {
         applicationId = "com.pickspark.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.1.1"
+        versionCode = 23
+        versionName = "1.1.2"
     }
 
     buildTypes {
@@ -40,6 +40,8 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // 74 个 Robolectric + Compose 用例串行跑在同一 JVM，默认 512m 堆会在后段触发长 GC 导致启动等待超时
+        unitTests.all { it.maxHeapSize = "2g" }
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"

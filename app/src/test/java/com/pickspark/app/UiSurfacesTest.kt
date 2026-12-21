@@ -53,8 +53,6 @@ class UiSurfacesTest {
         rule.waitForIdle()
         rule.runOnUiThread { st.switchTab("draft") }
         waitText("草稿与扩写", substring = true)
-        rule.runOnUiThread { st.switchTab("daily") }
-        rule.waitForIdle()
         rule.runOnUiThread { st.switchTab("library") }
         waitText("词库")
         // 恢复

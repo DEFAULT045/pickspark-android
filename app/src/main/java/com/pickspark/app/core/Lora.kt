@@ -31,6 +31,21 @@ data class LoraItem(
     val cover: String = "",
     /** 用户为该 LoRA 设置的触发词（生成提示词时放到最前面） */
     val trigger: String = "",
+    /** 应用内重命名（只改变显示，不改变 name / fileName 与源文件） */
+    val alias: String = "",
+)
+
+/** 应用内显示名称：有重命名用重命名，否则用原名称 */
+val LoraItem.displayName: String get() = alias.ifBlank { name }
+
+/** 用户创建的 Lora 组合：多个 LoRA 作为一个整体选中；cover 为空时用成员封面从左到右均分拼接 */
+data class LoraCombo(
+    val id: String = "",
+    val name: String = "",
+    /** 成员 LoRA 的 URI（按组合顺序） */
+    val members: List<String> = emptyList(),
+    /** 自定义组合图片（系统相册选择后复制到私有目录）；空 = 成员封面拼接 */
+    val cover: String = "",
 )
 
 /** 长按判定：按住这么久才识别为长按（此前抬起算单击） */
@@ -71,13 +86,15 @@ fun formatLoraTotalSize(bytes: Long): String {
     return if (mb >= 1024.0) "${trimDecimals(mb / 1024.0, 2)} GB" else "${mb.roundToLong()} MB"
 }
 
-/** 搜索 + 分组筛选：都按不区分大小写匹配名称 / 文件名 */
+/** 搜索 + 分组筛选：都按不区分大小写匹配显示名称 / 原名称 / 文件名 */
 fun filterLoras(items: List<LoraItem>, group: String, query: String): List<LoraItem> {
     val q = query.trim().lowercase(Locale.ROOT)
     return items.filter { item ->
         if (group.isNotEmpty() && item.group != group) return@filter false
         if (q.isEmpty()) return@filter true
-        item.name.lowercase(Locale.ROOT).contains(q) || item.fileName.lowercase(Locale.ROOT).contains(q)
+        item.displayName.lowercase(Locale.ROOT).contains(q) ||
+            item.name.lowercase(Locale.ROOT).contains(q) ||
+            item.fileName.lowercase(Locale.ROOT).contains(q)
     }
 }
 
@@ -94,6 +111,7 @@ fun mergeLoraItems(scanned: List<LoraItem>, existing: List<LoraItem>): List<Lora
             group = old.group.takeIf { it in LORA_GROUPS } ?: "",
             cover = old.cover,
             trigger = old.trigger,
+            alias = old.alias,
         ) else n
     }.sortedWith(compareBy({ it.name.lowercase(Locale.ROOT) }, { it.fileName.lowercase(Locale.ROOT) }))
 }
@@ -135,6 +153,7 @@ object LoraCodec {
         if (i.group.isNotEmpty()) put("group", kotlinx.serialization.json.JsonPrimitive(i.group))
         if (i.cover.isNotEmpty()) put("cover", kotlinx.serialization.json.JsonPrimitive(i.cover))
         if (i.trigger.isNotEmpty()) put("trigger", kotlinx.serialization.json.JsonPrimitive(i.trigger))
+        if (i.alias.isNotEmpty()) put("alias", kotlinx.serialization.json.JsonPrimitive(i.alias))
     }
 
     private fun itemFrom(o: JsonObject): LoraItem = LoraItem(
@@ -145,6 +164,7 @@ object LoraCodec {
         group = Codec.jstr(o["group"]).takeIf { it in LORA_GROUPS } ?: "",
         cover = Codec.jstr(o["cover"]),
         trigger = normalizeLoraTrigger(Codec.jstr(o["trigger"])),
+        alias = Codec.jstr(o["alias"]).trim(),
     )
 
     fun itemsToJson(items: List<LoraItem>): String = buildJsonObject {
@@ -157,6 +177,42 @@ object LoraCodec {
             val o = json.parseToJsonElement(text).jsonObject
             val arr = o["items"] as? JsonArray ?: JsonArray(emptyList())
             arr.mapNotNull { (it as? JsonObject)?.let(::itemFrom) }.filter { it.uri.isNotEmpty() || it.name.isNotEmpty() }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+}
+
+object LoraComboCodec {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    private fun comboJson(c: LoraCombo): JsonObject = buildJsonObject {
+        put("id", kotlinx.serialization.json.JsonPrimitive(c.id))
+        put("name", kotlinx.serialization.json.JsonPrimitive(c.name))
+        put("members", buildJsonArray { c.members.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
+        if (c.cover.isNotEmpty()) put("cover", kotlinx.serialization.json.JsonPrimitive(c.cover))
+    }
+
+    private fun comboFrom(o: JsonObject): LoraCombo = LoraCombo(
+        id = Codec.jstr(o["id"]),
+        name = Codec.jstr(o["name"]).trim(),
+        members = runCatching {
+            (o["members"] as? JsonArray)?.mapNotNull { el -> Codec.jstr(el).trim().ifEmpty { null } } ?: emptyList()
+        }.getOrDefault(emptyList()).distinct(),
+        cover = Codec.jstr(o["cover"]),
+    )
+
+    fun listToJson(items: List<LoraCombo>): String = buildJsonObject {
+        put("items", buildJsonArray { items.forEach { add(comboJson(it)) } })
+    }.toString()
+
+    fun listFromJson(text: String?): List<LoraCombo> {
+        if (text.isNullOrEmpty()) return emptyList()
+        return try {
+            val o = json.parseToJsonElement(text).jsonObject
+            val arr = o["items"] as? JsonArray ?: JsonArray(emptyList())
+            arr.mapNotNull { (it as? JsonObject)?.let(::comboFrom) }
+                .filter { it.id.isNotEmpty() && it.name.isNotEmpty() && it.members.isNotEmpty() }
         } catch (e: Exception) {
             emptyList()
         }

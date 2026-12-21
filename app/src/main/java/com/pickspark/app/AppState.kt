@@ -9,6 +9,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +40,10 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
 
-const val APP_VERSION = "1.1.1"
+const val APP_VERSION = "1.1.2"
+
+/** Nightmare 包名：用于检测并跳转打开 Nightmare（需 Manifest 的 queries 声明才可见） */
+const val NIGHTMARE_PACKAGE = "com.abrah.nightmare"
 
 /** 长按角色行后展开的沉浸面板：tags 为该角色生成时会自动补全的外观标签（带中文翻译） */
 data class RoleFocus(
@@ -194,12 +198,36 @@ class AppState(val app: Application) {
     var loraGroup by mutableStateOf("")
     /** 单击选中的 LoRA（按选择先后保存 URI，生成时按此顺序拼接触发词） */
     var loraSelected by mutableStateOf<List<String>>(emptyList())
+    /** Lora 组合列表（用户把多个 LoRA 放进一个组合整体选择） */
+    var loraCombos by mutableStateOf<List<LoraCombo>>(emptyList())
+    /** 当前选中的 Lora 组合 id；非空时不能再单选 LoRA 或选择其他组合 */
+    var loraComboSelected by mutableStateOf("")
+    /** Lora Manager 排版：false = 大卡片网格，true = 只显示名称的小横条 */
+    var loraCompact by mutableStateOf(false)
     /** 正在编辑触发词的 LoRA URI；非 null 时展示全屏触发词界面 */
     var loraTriggerId by mutableStateOf<String?>(null)
     /** 首次使用引导弹窗是否展示 */
     var loraGuide by mutableStateOf(false)
     /** 测试替身：覆盖 Civitai 搜索（默认走真实网络） */
     internal var loraSearchOverride: (suspend (String) -> Result<List<String>>)? = null
+
+    /** 顶部下拉功能面板：打开状态与拖动进度（0..1） */
+    var functionOpen by mutableStateOf(false)
+    var functionPull by mutableFloatStateOf(0f)
+    /** 手指正按住顶栏向下拖（面板随手指预览，不触发整页重组） */
+    var functionDragging by mutableStateOf(false)
+    /** 未达阈值松手时自增：面板从当前位置弹回，而不是瞬间消失 */
+    var functionCancelSeq by mutableIntStateOf(0)
+    /** 全屏设置界面（由功能面板进入） */
+    var fullSettings by mutableStateOf(false)
+
+    /** 词库「我的」标签视图与本地自定义标签 */
+    var myView by mutableStateOf(false)
+    var myTags by mutableStateOf<List<MyTag>>(emptyList())
+    var myTagDialog by mutableStateOf(false)
+
+    /** Nightmare 联动：测试替身，拦截「打开 Nightmare」的跳转（默认走真实 Intent） */
+    internal var nightmareOpenOverride: (() -> Boolean)? = null
 
     /** 自动配色是否生效：有背景图 + 用户开启自动 + 分析结果可用 */
     val autoToneActive: Boolean
@@ -237,9 +265,6 @@ class AppState(val app: Application) {
     var update by mutableStateOf<UpdateInfo?>(null)
     var updateChecking by mutableStateOf(false)
     private var updateDismiss = ""
-
-    var daily by mutableStateOf(DailyState())
-    private var dailyBusy = false
 
     var pvOpen by mutableStateOf<Set<String>>(emptySet())
     var pvLoading by mutableStateOf<Set<String>>(emptySet())
@@ -317,7 +342,6 @@ class AppState(val app: Application) {
             result = runCatching { Codec.resultFromJson(store.get("pw_result")) }.getOrNull()
             draft = runCatching { store.get("pw_draft") ?: "" }.getOrDefault("")
             updateDismiss = runCatching { store.get("pw_update_dismiss") ?: "" }.getOrDefault("")
-            daily = runCatching { Codec.dailyFromJson(store.get("pw_daily")) }.getOrDefault(DailyState())
             pvPersist = runCatching { loadPvCache() }.getOrElse { LinkedHashMap() }
             if (settings.previewCache) {
                 previewPools = pvPersist.mapValues { PreviewPool(it.value, 0) }
@@ -329,6 +353,12 @@ class AppState(val app: Application) {
                 .split("\n").map { it.trim() }.filter { it.isNotEmpty() }
             val known = loras.map { it.uri }.toSet()
             loraSelected = savedSel.filter { it in known }.distinct()
+            loraCombos = runCatching { LoraComboCodec.listFromJson(store.get("pw_lora_combos")) }.getOrDefault(emptyList())
+                .map { c -> c.copy(members = c.members.filter { it in known }) }
+                .filter { it.members.isNotEmpty() }
+            val savedCombo = runCatching { store.get("pw_lora_combo_sel") ?: "" }.getOrDefault("").trim()
+            loraComboSelected = if (loraCombos.any { it.id == savedCombo }) savedCombo else ""
+            myTags = runCatching { MyTagCodec.listFromJson(store.get("pw_my_tags")) }.getOrDefault(emptyList())
             lastCrash = CrashLog.read(app)
 
             bootNote = "正在装填词库…"
@@ -632,9 +662,108 @@ class AppState(val app: Application) {
     }
 
     /* ---------------- 设置与角色长按面板 ---------------- */
+    /** 旧的设置入口：统一打开全屏设置（顶部下拉功能面板 → 设置） */
     fun openSettings() {
+        openSettingsFull()
+    }
+
+    /** 关闭当前设置界面：全屏设置关全屏，弹层设置关弹层 */
+    fun closeSettingsSurface() {
+        if (fullSettings) closeSettingsFull() else sheet = null
+    }
+
+    /* ---------------- 顶部功能面板与全屏设置 ---------------- */
+    fun closeFunctionPanel() {
+        functionOpen = false
+        functionDragging = false
+        functionPull = 0f
+    }
+
+    /** 下拉未达阈值松手：保留当前进度让 FunctionPanel 弹回，不闪烁 */
+    fun cancelFunctionPull() {
+        functionDragging = false
+        functionCancelSeq++
+    }
+
+    fun openSettingsFull() {
+        functionOpen = false
+        functionDragging = false
+        functionPull = 0f
+        sheet = null
         settingsPage = "root"
-        sheet = Sheet.Settings
+        fullSettings = true
+    }
+
+    fun closeSettingsFull() {
+        fullSettings = false
+        settingsPage = "root"
+    }
+
+    fun openLibraryFromPanel() {
+        functionOpen = false
+        functionDragging = false
+        functionPull = 0f
+        fullSettings = false
+        if (tab != "library") tab = "library"
+    }
+
+    /* ---------------- 词库「我的」标签 ---------------- */
+    private fun saveMyTags() { store.put("pw_my_tags", MyTagCodec.listToJson(myTags)) }
+    fun openMyTagDialog() { myTagDialog = true }
+    fun closeMyTagDialog() { myTagDialog = false }
+
+    fun toggleMyView() { myView = !myView; page = 1 }
+
+    fun myTagSelected(t: MyTag): Boolean =
+        t.tags.isNotEmpty() && t.tags.all { x -> global.any { it.en == x } }
+
+    /** 单击我的标签：整条切换；解析后的每个标签作为独立标签进入 / 移出已选（权重已去掉，自动去重） */
+    fun toggleMyTag(t: MyTag) {
+        if (myTagSelected(t)) {
+            val names = t.tags.toSet()
+            global = global.filterNot { it.en in names }
+        } else {
+            var list = global
+            for (x in t.tags) {
+                if (list.none { it.en == x }) {
+                    list = list + SelTag(zh = x, en = x, w = 1.0, cat = t.cat, sub = "我的")
+                }
+            }
+            global = list
+        }
+        saveSel()
+    }
+
+    /** 新建我的标签：提示词内容解析为纯标签（去掉权重写法并去重）；成功返回 true */
+    fun addMyTag(name: String, content: String): Boolean {
+        val n = name.trim()
+        if (n.isEmpty()) { toast("请填写标签名称"); return false }
+        val tags = parseMyTagPrompt(content)
+        if (tags.isEmpty()) { toast("请输入有效的提示词内容"); return false }
+        val item = MyTag(
+            id = "mt_${System.currentTimeMillis().toString(36)}_${System.nanoTime() and 0xFFFF}",
+            cat = cat,
+            name = n,
+            content = content.trim(),
+            tags = tags,
+            ts = System.currentTimeMillis(),
+        )
+        myTags = myTags + item
+        saveMyTags()
+        myView = true
+        toast("已添加到我的标签")
+        return true
+    }
+
+    fun deleteMyTag(id: String) {
+        val item = myTags.firstOrNull { it.id == id } ?: return
+        myTags = myTags.filterNot { it.id == id }
+        saveMyTags()
+        val names = item.tags.toSet()
+        val before = global.size
+        global = global.filterNot { it.en in names }
+        if (global.size != before) saveSel()
+        toast("已删除我的标签「${item.name}」", 1600)
     }
 
     /** 角色生成时会自动补全的外观标签（带中文翻译），长按面板展示的就是它 */
@@ -746,8 +875,8 @@ class AppState(val app: Application) {
     }
 
     /* ---------------- 列表与系列 ---------------- */
-    fun chooseCat(c: String) { cat = c; sub = "全部"; series = null; page = 1 }
-    fun chooseSub(s: String) { sub = s; series = null; page = 1 }
+    fun chooseCat(c: String) { cat = c; sub = "全部"; series = null; page = 1; myView = false }
+    fun chooseSub(s: String) { sub = s; series = null; page = 1; myView = false }
     fun setQuery(s: String) { q = s; page = 1 }
 
     fun seriesKind(name: String): String = seriesMap.kinds[name] ?: if (SERIES_OTHER.contains(name)) "other" else "anime"
@@ -934,7 +1063,11 @@ class AppState(val app: Application) {
     fun saveSel() { store.put("pw_sel", Codec.selToJson(chars, global)) }
 
     fun saveSettings() { store.put("pw_settings", Codec.settingsToJson(settings)) }
-    fun updateSettings(s: Settings) { settings = s; saveSettings() }
+    fun updateSettings(s: Settings) {
+        settings = s
+        if (tab == "draft" && !hasMossModel()) tab = "library"
+        saveSettings()
+    }
 
     /* ---------------- 应用背景 ---------------- */
     fun updateAppearance(a: Appearance) {
@@ -1299,6 +1432,42 @@ class AppState(val app: Application) {
         else toast("复制失败，请长按文本手动复制")
     }
 
+    /* ---------------- Nightmare 联动（复制提示词并跳转） ---------------- */
+    /**
+     * 结果区块 → 复制给 Nightmare 的提示词：复制当前卡片显示的内容（负向卡片即负向提示词），
+     * 占位「—」或空内容时回退到同组正向（负向区块配同模型正向区块），仍为空则返回空串。
+     */
+    fun nightmarePromptText(b: OutBlock): String {
+        val rec = result
+        val blocks = if (rec != null) resultBlocks(rec.res) else emptyList()
+        fun clean(t: String) = if (t == "—") "" else t
+        return clean(b.text).ifBlank {
+            if (b.dark) blocks.firstOrNull { it.group == b.group && !it.dark }?.text.orEmpty() else ""
+        }.trim()
+    }
+
+    /** 复制提示词到剪贴板并跳转打开 Nightmare（Nightmare 没有可自动填输入框的接口，复制后由用户在 Nightmare 粘贴） */
+    fun copyAndOpenNightmare(b: OutBlock) {
+        val text = nightmarePromptText(b)
+        if (text.isBlank()) {
+            toast("这个区块没有可复制的提示词")
+            return
+        }
+        val copied = copyText(text)
+        val opened = nightmareOpenOverride?.invoke() ?: openNightmareApp()
+        when {
+            !copied -> toast("复制失败，请长按文本手动复制")
+            opened -> toast("已复制${if (b.dark) "负向" else ""}提示词，正在打开 Nightmare", 1800)
+            else -> toast("已复制提示词，但未找到 Nightmare 应用", 2600)
+        }
+    }
+
+    private fun openNightmareApp(): Boolean {
+        val intent = app.packageManager.getLaunchIntentForPackage(NIGHTMARE_PACKAGE) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { app.startActivity(intent) }.isSuccess
+    }
+
     /* ---------------- API ---------------- */
     private fun normalizeChatUrl(u: String): String {
         val s = u.trim().trimEnd('/')
@@ -1446,71 +1615,6 @@ class AppState(val app: Application) {
         val i = global.indexOfFirst { it.en == tag }
         global = if (i >= 0) global.filterIndexed { idx, _ -> idx != i } else global + SelTag(zh = name, en = tag, w = 1.0)
         saveSel()
-    }
-
-    /* ---------------- 每日一图 ---------------- */
-    fun dailySig(): String = selectedModels().joinToString(",") + "|" + (if (settings.civitaiKey.trim().isNotEmpty()) "k" else "")
-
-    fun persistDaily() { store.put("pw_daily", Codec.dailyToJson(daily)) }
-
-    fun loadDaily(force: Boolean = false) {
-        if (!online) return
-        val today = Daily.todayKey()
-        val sig = dailySig()
-        val d = daily
-        if (!force && d.date == today && d.sig == sig && d.item != null) return
-        if (dailyBusy) return
-        dailyBusy = true
-        daily = d.copy(loading = true, error = "", notice = "")
-        scope.launch {
-            try {
-                val token = settings.civitaiKey.trim()
-                val (items, period) = Daily.fetchDailyPool(selectedModels(), token)
-                if (items.isEmpty()) {
-                    daily = daily.copy(
-                        loading = false, error = "所选常用模型暂时没有匹配的公开图片。可在设置里多选几个模型，或稍后再试。",
-                        notice = "", item = null, pool = emptyList(), index = 0, date = today, sig = sig,
-                    )
-                    persistDaily()
-                } else {
-                    val idx = Daily.pickIndex(items.size, today)
-                    daily = DailyState(
-                        loading = false, date = today, sig = sig, period = period, pool = items, index = idx,
-                        item = items[idx], fetchedAt = System.currentTimeMillis(),
-                    )
-                    persistDaily()
-                }
-            } catch (e: Exception) {
-                val cur = daily
-                daily = if (cur.item != null && cur.pool.isNotEmpty()) cur.copy(loading = false, error = "", notice = "网络不可用，显示的是上次缓存的图片")
-                else cur.copy(loading = false, error = e.message ?: "加载失败，请检查网络后重试")
-            } finally {
-                dailyBusy = false
-            }
-        }
-    }
-
-    fun refreshDaily() {
-        if (!online) { toast("当前未联网，无法换图"); return }
-        val d = daily
-        if (d.pool.isEmpty()) { loadDaily(force = true); return }
-        if (d.pool.size < 2) { toast("候选池只有这一张，稍后再试"); return }
-        val idx = (d.index + 1) % d.pool.size
-        daily = d.copy(index = idx, item = d.pool[idx], notice = "")
-        persistDaily()
-        toast("已换一张（${idx + 1}/${d.pool.size}）")
-    }
-
-    fun copyDaily(kind: String) {
-        val it = daily.item ?: return
-        val text = when (kind) {
-            "prompt" -> it.prompt
-            "neg" -> it.negativePrompt
-            else -> Daily.promptCopyText(it)
-        }
-        if (text.isEmpty()) { toast("没有可复制的内容"); return }
-        if (copyText(text)) toast(when (kind) { "neg" -> "已复制负向提示词"; "all" -> "已复制提示词与参数"; else -> "已复制提示词" })
-        else toast("复制失败，请长按文本手动复制")
     }
 
     /* ---------------- 标签预览图 ---------------- */
@@ -1717,29 +1821,20 @@ class AppState(val app: Application) {
     private fun markOnline(ok: Boolean) {
         val was = online
         online = ok
-        if (!ok && tab == "daily") {
-            tab = "library"
-            toast("当前未联网，已退出每日板块")
-        }
         if (ok && !was) toast("网络已恢复", 1200)
     }
 
     /* ---------------- 导航 ---------------- */
+    /** 常用模型（偏好）是否包含 MOSS：不含时底栏隐藏「草稿」 */
+    fun hasMossModel(): Boolean = selectedModels().contains("moss")
+
     fun switchTab(t: String) {
-        if (t == "daily" && !online) { toast("当前未联网，每日板块暂不可用"); return }
+        if (t == "draft" && !hasMossModel()) {
+            if (tab != "library") tab = "library"
+            return
+        }
         if (tab == t) return
         tab = t
-        if (t == "daily") loadDaily()
-    }
-
-    fun syncDailyNotify(ask: Boolean = false) {
-        val (h, m) = parseDailyTime(settings.dailyTime)
-        if (settings.dailyNotify) Notifier.schedule(app, h, m) else Notifier.cancel(app)
-    }
-
-    private fun parseDailyTime(str: String): Pair<Int, Int> {
-        val m = Regex("^(\\d{1,2}):(\\d{2})$").find(str.trim()) ?: return 9 to 0
-        return m.groupValues[1].toInt().coerceIn(0, 23) to m.groupValues[2].toInt().coerceIn(0, 59)
     }
 
     /* ---------------- 权重弹层辅助 ---------------- */
@@ -1759,22 +1854,40 @@ class AppState(val app: Application) {
     /* ---------------- LoRA Manager ---------------- */
     private fun saveLoras() { store.put("pw_loras", LoraCodec.itemsToJson(loras)) }
     private fun saveLoraSelection() { store.put("pw_lora_sel", loraSelected.joinToString("\n")) }
+    private fun saveLoraCombos() { store.put("pw_lora_combos", LoraComboCodec.listToJson(loraCombos)) }
+    private fun saveLoraComboSelection() { store.put("pw_lora_combo_sel", loraComboSelected) }
 
-    /** 单击卡片：选中变绿；再次单击取消。顺序即生成时触发词的先后顺序 */
+    /** 当前生效的 Lora 组合（未选择或已被移除时为 null） */
+    fun activeLoraCombo(): LoraCombo? =
+        if (loraComboSelected.isEmpty()) null else loraCombos.firstOrNull { it.id == loraComboSelected }
+
+    /** 组合内的 LoRA（按组合成员顺序，跳过已不存在的） */
+    fun loraComboMembers(combo: LoraCombo): List<LoraItem> {
+        val map = loras.associateBy { it.uri }
+        return combo.members.mapNotNull { map[it] }
+    }
+
+    /** 单击卡片：选中变绿；再次单击取消。顺序即生成时触发词的先后顺序。选中组合期间禁止单选 */
     fun toggleLoraSelected(id: String) {
         if (loras.none { it.uri == id }) return
+        if (activeLoraCombo() != null) {
+            toast("已选中 Lora 组合，请先取消组合再选择 LoRA")
+            return
+        }
         loraSelected = if (loraSelected.contains(id)) loraSelected.filterNot { it == id } else loraSelected + id
         saveLoraSelection()
     }
 
-    /** 已选 LoRA 按选择顺序排列 */
+    /** 已选 LoRA：选中组合时返回组合内全部成员；否则按单选顺序返回 */
     fun selectedLoras(): List<LoraItem> {
+        val combo = activeLoraCombo()
+        if (combo != null) return loraComboMembers(combo)
         if (loraSelected.isEmpty()) return emptyList()
         val map = loras.associateBy { it.uri }
         return loraSelected.mapNotNull { map[it] }
     }
 
-    /** 已选 LoRA 的触发词（按选择顺序，每个触发词独立标签） */
+    /** 已选 LoRA 的触发词（按选择顺序，每个触发词独立标签）；选中组合时包含组合内全部 LoRA 的触发词 */
     fun selectedLoraTriggerTags(): List<String> {
         val out = mutableListOf<String>()
         val seen = HashSet<String>()
@@ -1784,6 +1897,138 @@ class AppState(val app: Application) {
             }
         }
         return out
+    }
+
+    /** 应用内重命名 LoRA：只改变显示名称（alias），不修改 name / fileName 与源文件 */
+    fun renameLora(id: String, newName: String) {
+        val item = loras.firstOrNull { it.uri == id } ?: return
+        val t = newName.trim()
+        if (t.isEmpty()) { toast("名称不能为空"); return }
+        val alias = if (t == item.name) "" else t
+        loras = loras.map { if (it.uri == id) it.copy(alias = alias) else it }
+        saveLoras()
+        toast("已重命名为「$t」")
+    }
+
+    /* ---------------- Lora 组合 ---------------- */
+
+    /**
+     * 选择 / 取消选择一个 Lora 组合：
+     * - 再次点击已选组合：取消选择；
+     * - 已选中其他组合：必须先取消当前组合，否则拒绝并提示；
+     * - 选中组合时清空单选 LoRA，防止混淆（之后单选 LoRA 会被拒绝直到取消组合）。
+     */
+    fun toggleLoraComboSelected(id: String) {
+        val combo = loraCombos.firstOrNull { it.id == id } ?: return
+        if (loraComboSelected == id) {
+            loraComboSelected = ""
+            saveLoraComboSelection()
+            return
+        }
+        val cur = activeLoraCombo()
+        if (cur != null) {
+            toast("已选中 Lora 组合「${cur.name}」，请先取消后再选择其他组合")
+            return
+        }
+        if (loraSelected.isNotEmpty()) {
+            loraSelected = emptyList()
+            saveLoraSelection()
+        }
+        loraComboSelected = id
+        saveLoraComboSelection()
+        toast("已选中 Lora 组合「${combo.name}」")
+    }
+
+    /** 创建 Lora 组合：名称必填，至少包含一个存在的 LoRA；成员按传入顺序保存 */
+    fun addLoraCombo(name: String, memberUris: List<String>): Boolean {
+        val n = name.trim()
+        if (n.isEmpty()) { toast("请输入组合名称"); return false }
+        val known = loras.map { it.uri }.toSet()
+        val members = memberUris.filter { it in known }.distinct()
+        if (members.isEmpty()) { toast("请至少选择一个 LoRA"); return false }
+        val id = "combo_" + System.currentTimeMillis().toString(36) + "_" + (loraCombos.size + 1)
+        loraCombos = loraCombos + LoraCombo(id = id, name = n, members = members)
+        saveLoraCombos()
+        toast("已创建 Lora 组合「$n」")
+        return true
+    }
+
+    /** 更改 Lora 组合：在原组合基础上增减成员（可同时改名），保留组合 id 与自定义封面 */
+    fun updateLoraCombo(id: String, name: String, memberUris: List<String>): Boolean {
+        val combo = loraCombos.firstOrNull { it.id == id } ?: return false
+        val n = name.trim()
+        if (n.isEmpty()) { toast("请输入组合名称"); return false }
+        val known = loras.map { it.uri }.toSet()
+        val members = memberUris.filter { it in known }.distinct()
+        if (members.isEmpty()) { toast("请至少选择一个 LoRA"); return false }
+        loraCombos = loraCombos.map { if (it.id == id) it.copy(name = n, members = members) else it }
+        saveLoraCombos()
+        toast("已更新 Lora 组合「$n」")
+        return true
+    }
+
+    fun renameLoraCombo(id: String, newName: String) {
+        val combo = loraCombos.firstOrNull { it.id == id } ?: return
+        val n = newName.trim()
+        if (n.isEmpty()) { toast("组合名称不能为空"); return }
+        if (n == combo.name) return
+        loraCombos = loraCombos.map { if (it.id == id) it.copy(name = n) else it }
+        saveLoraCombos()
+        toast("已重命名为「$n」")
+    }
+
+    /** 更换 Lora 组合图片（只从系统选择器选择）：复制到私有目录并替换自定义封面 */
+    fun setLoraComboCoverFromUri(id: String, uri: Uri) {
+        val old = loraCombos.firstOrNull { it.id == id }?.cover.orEmpty()
+        scope.launch {
+            val path = withContext(Dispatchers.IO) { saveLoraCoverFromUri(app, "combo_$id", uri) }
+            if (path == null) {
+                toast("组合图片读取失败，请换一张图片")
+                return@launch
+            }
+            if (loraCombos.none { it.id == id }) {
+                deleteLoraCoverFile(path)
+                return@launch
+            }
+            loraCombos = loraCombos.map { if (it.id == id) it.copy(cover = path) else it }
+            saveLoraCombos()
+            if (old.isNotEmpty() && old != path) deleteLoraCoverFile(old)
+            toast("已更新组合图片")
+        }
+    }
+
+    /** 删除 Lora 组合：只移除组合本身，不删除组合内的 LoRA 或源文件 */
+    fun deleteLoraCombo(id: String) {
+        val combo = loraCombos.firstOrNull { it.id == id } ?: return
+        loraCombos = loraCombos.filterNot { it.id == id }
+        if (loraComboSelected == id) { loraComboSelected = ""; saveLoraComboSelection() }
+        saveLoraCombos()
+        if (combo.cover.isNotEmpty()) deleteLoraCoverFile(combo.cover)
+        toast("已删除 Lora 组合「${combo.name}」")
+    }
+
+    /** 清理组合里已经不存在的 LoRA；成员全被移除的组合一并删除 */
+    private fun pruneLoraCombos() {
+        val known = loras.map { it.uri }.toSet()
+        val pruned = loraCombos.mapNotNull { c ->
+            val ms = c.members.filter { it in known }
+            when {
+                ms.isEmpty() -> {
+                    if (c.cover.isNotEmpty()) deleteLoraCoverFile(c.cover)
+                    null
+                }
+                ms.size != c.members.size -> c.copy(members = ms)
+                else -> c
+            }
+        }
+        if (pruned != loraCombos) {
+            loraCombos = pruned
+            saveLoraCombos()
+        }
+        if (loraComboSelected.isNotEmpty() && pruned.none { it.id == loraComboSelected }) {
+            loraComboSelected = ""
+            saveLoraComboSelection()
+        }
     }
 
     /** 打开 / 关闭全屏触发词设置页 */
@@ -1831,6 +2076,7 @@ class AppState(val app: Application) {
                 loraSelected = loraSelected.filter { it in known }
                 saveLoras()
                 saveLoraSelection()
+                pruneLoraCombos()
             }
         }
     }
@@ -1864,6 +2110,7 @@ class AppState(val app: Application) {
         loraSelected = loraSelected.filter { it in known }
         saveLoras()
         saveLoraSelection()
+        pruneLoraCombos()
         if (openManager) {
             loraQuery = ""
             loraGroup = ""
@@ -1946,6 +2193,7 @@ class AppState(val app: Application) {
             loraSelected = loraSelected.filterNot { it == id }
             saveLoras()
             saveLoraSelection()
+            pruneLoraCombos()
             if (item.cover.isNotEmpty()) deleteLoraCoverFile(item.cover)
             toast("已删除 ${item.fileName}", 2400)
         }

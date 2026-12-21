@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pickspark.app.AppState
 import com.pickspark.app.core.LoraItem
+import com.pickspark.app.core.displayName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,11 +109,18 @@ fun LoraTriggerOverlay(
     val view = LocalView.current
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var input by remember(item.uri) { mutableStateOf(item.trigger) }
+    // t：放大进度（卡片 → 全屏）；flow：放大完成后流光淡入与黑色变浅的进度
     val t = remember(item.uri) { Animatable(if (reduce) 1f else 0f) }
+    val flow = remember(item.uri) { Animatable(if (reduce) 1f else 0f) }
+    var zoomed by remember(item.uri) { mutableStateOf(reduce) }
     var closing by remember(item.uri) { mutableStateOf(false) }
 
     LaunchedEffect(item.uri) {
-        if (!reduce) t.animateTo(1f, PsMotion.appleSpring(response = 0.52f, damping = 0.78f))
+        if (!reduce) {
+            t.animateTo(1f, PsMotion.appleSpring(response = 0.52f, damping = 0.78f))
+        }
+        zoomed = true
+        if (!reduce) flow.animateTo(1f, tween(460, easing = PsMotion.EaseOut))
     }
 
     fun finish(commit: Boolean) {
@@ -123,6 +131,7 @@ fun LoraTriggerOverlay(
             return
         }
         scope.launch {
+            launch { flow.animateTo(0f, tween(200, easing = PsMotion.EaseInOut)) }
             t.animateTo(0f, tween(230, easing = PsMotion.EaseInOut))
             if (commit) state.saveLoraTrigger(item.uri, input) else state.closeLoraTrigger()
         }
@@ -139,7 +148,14 @@ fun LoraTriggerOverlay(
             ) {}
         )
         if (Build.VERSION.SDK_INT < 31) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f * t.value.coerceIn(0f, 1f))))
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = 0.32f * t.value.coerceIn(0f, 1f) * (1f - flow.value.coerceIn(0f, 1f))
+                    }
+                    .background(Color.Black)
+            )
         }
         val size = rootSize
         if (size.width > 0 && size.height > 0) {
@@ -162,24 +178,37 @@ fun LoraTriggerOverlay(
                         clip = true
                     }
             ) {
-                LoraFluidBackground(item, Modifier.fillMaxSize())
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.26f),
-                            0.40f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.52f),
-                        )
-                    )
+                // 封面打底：放大阶段只显示静态图；全屏后才淡入并启动 Apple Music 流光
+                // 动画进度全部在图层 / 绘制阶段读取，避免每帧重组整页（动画更顺滑）
+                LoraFluidBackground(
+                    item, Modifier.fillMaxSize(), flowing = zoomed, flowAlpha = { flow.value },
                 )
-                val uiAlpha = ((t.value - 0.62f) / 0.38f).coerceIn(0f, 1f)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = flow.value.coerceIn(0f, 1f) }
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.26f),
+                                0.40f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.52f),
+                            )
+                        )
+                )
+                // 放大时背景逐渐变黑（0 → 1）；放大结束后黑色变浅（1 → 0.22）露出流光
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = loraTriggerMaskAlpha(t.value, flow.value) }
+                        .background(Color.Black)
+                )
                 Column(
                     Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
                         .navigationBarsPadding()
                         .imePadding()
-                        .graphicsLayer { alpha = uiAlpha }
+                        .graphicsLayer { alpha = loraTriggerUiAlpha(flow.value) }
                         .padding(horizontal = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -245,7 +274,7 @@ fun LoraTriggerOverlay(
                         )
                         Spacer(Modifier.height(7.dp))
                         Text(
-                            item.name,
+                            item.displayName,
                             color = Color.White,
                             fontSize = 25.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -337,35 +366,54 @@ fun LoraTriggerOverlay(
     }
 }
 
+/**
+ * 触发词页遮罩不透明度：
+ * - 放大阶段（flow = 0）：随 zoom 从 0 增到 1，背景逐渐变黑
+ * - 放大完成后（zoom = 1）：随 flow 从 1 降到 0.22，黑色变浅露出流光
+ */
+internal fun loraTriggerMaskAlpha(zoom: Float, flow: Float): Float =
+    (1f - 0.78f * flow.coerceIn(0f, 1f)) * zoom.coerceIn(0f, 1f)
+
+/** 触发词页界面内容淡入：等放大完成、黑色开始变浅后（flow > 0.35）才出现 */
+internal fun loraTriggerUiAlpha(flow: Float): Float =
+    ((flow.coerceIn(0f, 1f) - 0.35f) / 0.65f).coerceIn(0f, 1f)
+
 /* ==================== Apple Music 流光（模式 A） ==================== */
 
 /**
- * Fluid-Background-Lab-YJ 模式 A：
- * 封面图（无封面时按名称生成程序化色图）复制多层，按不同周期 / 方向旋转，
- * 整体模糊、提饱和、略压暗；颜色全部来自封面，持续缓慢流动。
+ * Fluid-Background-Lab-YJ 模式 A（Apple Music 流光原版观感）：
+ * 封面图（无封面时按名称生成程序化色图）复制多层按不同周期 / 方向旋转，
+ * 整体做 30dp 实时模糊、提饱和、略压暗；颜色全部来自封面，持续缓慢流动。
+ * 该背景只挂在独立的触发词全屏页内部，页面不打开时完全不会创建（无额外开销）。
  */
 @Composable
-fun LoraFluidBackground(item: LoraItem, modifier: Modifier = Modifier) {
+fun LoraFluidBackground(
+    item: LoraItem,
+    modifier: Modifier = Modifier,
+    flowing: Boolean = true,
+    flowAlpha: () -> Float = { 1f },
+) {
     val reduce = LocalReduceMotion.current
     val bitmap = rememberFluidBitmap(item)
     val satFilter = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.7f) }) }
     val transition = rememberInfiniteTransition(label = "loraFluid")
-    val a1 by transition.animateFloat(
+    // 保留 State 对象，在 Canvas 的绘制阶段读取：每帧只重绘不重组
+    val a1 = transition.animateFloat(
         0f, 360f,
         infiniteRepeatable(tween(if (reduce) 900000 else 38000, easing = LinearEasing), RepeatMode.Restart),
         label = "fluidA1",
     )
-    val a2 by transition.animateFloat(
+    val a2 = transition.animateFloat(
         0f, -360f,
         infiniteRepeatable(tween(if (reduce) 900000 else 52000, easing = LinearEasing), RepeatMode.Restart),
         label = "fluidA2",
     )
-    val a3 by transition.animateFloat(
+    val a3 = transition.animateFloat(
         0f, 360f,
         infiniteRepeatable(tween(if (reduce) 900000 else 44000, easing = LinearEasing), RepeatMode.Restart),
         label = "fluidA3",
     )
-    val a4 by transition.animateFloat(
+    val a4 = transition.animateFloat(
         0f, -360f,
         infiniteRepeatable(tween(if (reduce) 900000 else 27000, easing = LinearEasing), RepeatMode.Restart),
         label = "fluidA4",
@@ -376,6 +424,7 @@ fun LoraFluidBackground(item: LoraItem, modifier: Modifier = Modifier) {
             Modifier.fillMaxSize().graphicsLayer {
                 scaleX = 1.25f
                 scaleY = 1.25f
+                // 原版流光：整层 30dp 高斯模糊（仅当触发词页打开时才存在）
                 if (Build.VERSION.SDK_INT >= 31) {
                     val r = 30f * density
                     renderEffect = BlurEffect(r, r, TileMode.Clamp)
@@ -386,38 +435,43 @@ fun LoraFluidBackground(item: LoraItem, modifier: Modifier = Modifier) {
                 val w = size.width
                 val h = size.height
                 if (w <= 0f || h <= 0f) return@Canvas
-                // 静态打底，避免露黑
+                // 静态封面打底，避免露黑
                 drawImage(
                     image = bitmap,
                     dstSize = IntSize(w.roundToInt(), h.roundToInt()),
                     colorFilter = satFilter,
                     filterQuality = FilterQuality.Low,
                 )
-
-                fun layer(angle: Float, left: Float, top: Float, side: Float) {
-                    val s = side.coerceAtLeast(1f)
-                    val cx = left + s / 2f
-                    val cy = top + s / 2f
-                    withTransform({
-                        translate(cx, cy)
-                        rotate(angle, pivot = Offset.Zero)
-                        translate(-cx, -cy)
-                    }) {
-                        drawImage(
-                            image = bitmap,
-                            dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                            dstSize = IntSize(s.roundToInt(), s.roundToInt()),
-                            colorFilter = satFilter,
-                            filterQuality = FilterQuality.Low,
-                        )
+                // 放大阶段只显示静态封面；放大结束后旋转层随 flowAlpha 淡入，启动 Apple 流光
+                if (flowing) {
+                    val layerAlpha = flowAlpha().coerceIn(0f, 1f)
+                    if (layerAlpha > 0f) {
+                        fun layer(angle: Float, left: Float, top: Float, side: Float) {
+                            val s = side.coerceAtLeast(1f)
+                            val cx = left + s / 2f
+                            val cy = top + s / 2f
+                            withTransform({
+                                translate(cx, cy)
+                                rotate(angle, pivot = Offset.Zero)
+                                translate(-cx, -cy)
+                            }) {
+                                drawImage(
+                                    image = bitmap,
+                                    dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                                    dstSize = IntSize(s.roundToInt(), s.roundToInt()),
+                                    colorFilter = satFilter,
+                                    filterQuality = FilterQuality.Low,
+                                    alpha = layerAlpha,
+                                )
+                            }
+                        }
+                        // 与原实现相同的几层旋转构图：左右上下错开、尺寸与转向不一
+                        layer(a1.value, -0.18f * w, -0.28f * h, 0.85f * w)
+                        layer(a2.value, 0.44f * w, -0.12f * h, 0.78f * w)
+                        layer(a3.value, 0.12f * w, h + 0.32f * h - 0.95f * w, 0.95f * w)
+                        layer(a4.value, 0.28f * w, 0.12f * h, 0.55f * w)
                     }
                 }
-
-                // 与原实现相同的几层旋转构图：左右上下错开、尺寸与转向不一
-                layer(a1, -0.18f * w, -0.28f * h, 0.85f * w)
-                layer(a2, 0.44f * w, -0.12f * h, 0.78f * w)
-                layer(a3, 0.12f * w, h + 0.32f * h - 0.95f * w, 0.95f * w)
-                layer(a4, 0.28f * w, 0.12f * h, 0.55f * w)
             }
         }
         // 略压暗（原效果 brightness 0.9）

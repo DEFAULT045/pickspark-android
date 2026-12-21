@@ -1,5 +1,6 @@
 package com.pickspark.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
@@ -40,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -77,6 +79,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -93,7 +96,9 @@ import com.pickspark.app.EntryRow
 import com.pickspark.app.PAGE_SIZE
 import com.pickspark.app.SERIES_KINDS
 import com.pickspark.app.SeriesStat
+import com.pickspark.app.core.MyTag
 import com.pickspark.app.core.TagEntry
+import com.pickspark.app.core.parseMyTagPrompt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -137,6 +142,8 @@ fun LibraryScreen(state: AppState) {
 
     // 分页：非角色分类的行列表每页固定 20 行；角色目录/搜索结果共用同一页码
     val listState = rememberLazyListState()
+    // 「我的」入口：除「角色 → 游戏」外，其他分类与子标签都显示，且排在子标签行第一个（保留「全部」）
+    val showMyChip = !(state.cat == "角色" && state.sub == "游戏")
     val totalPages = maxOf(1, (rows.size + PAGE_SIZE - 1) / PAGE_SIZE)
     val curPage = state.page.coerceIn(1, totalPages)
     LaunchedEffect(state.page, state.cat, state.sub, state.q, state.series) {
@@ -165,13 +172,16 @@ fun LibraryScreen(state: AppState) {
                         }
                     }
                 }
-                if (subList.size > 1) {
+                if (subList.size > 1 || showMyChip) {
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        if (showMyChip) {
+                            PsChip(text = "我的", on = state.myView, sub = true) { state.toggleMyView() }
+                        }
                         subList.forEach { s ->
-                            PsChip(text = s, on = state.sub == s, sub = true) { state.chooseSub(s) }
+                            PsChip(text = s, on = !state.myView && state.sub == s, sub = true) { state.chooseSub(s) }
                         }
                         if (state.cat == "角色") {
                             PsChip(text = "＋ 新角色", sub = true) { state.openNewRole() }
@@ -184,6 +194,10 @@ fun LibraryScreen(state: AppState) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     val countText = when {
+                        state.myView -> {
+                            val c = state.myTags.count { state.cat == "全部" || it.cat == state.cat }
+                            "我的标签 · ${state.fmtInt(c)} 个"
+                        }
                         state.cat != "角色" -> "${state.fmtInt(rows.size)} 项 / 共 ${state.fmtInt(state.lib.size)} 词条"
                         state.series != null -> "${state.matchedRolesByQuery("", state.series).size} 位角色 · ${state.series}"
                         state.q.isNotEmpty() -> {
@@ -237,7 +251,9 @@ fun LibraryScreen(state: AppState) {
                 }
             }
         }
-        if (state.cat == "角色") {
+        if (state.myView) {
+            myTagArea(state) { state.openMyTagDialog() }
+        } else if (state.cat == "角色") {
             roleArea(state, epoch, played)
         } else {
             if (rows.isEmpty()) {
@@ -280,6 +296,156 @@ fun LibraryScreen(state: AppState) {
                         PagerBar(page = curPage, totalPages = totalPages, totalCount = rows.size, modifier = Modifier.padding(top = 4.dp)) { state.page = it }
                     }
                 }
+            }
+        }
+    }
+}
+
+/* ---------------- 「我的」标签 ---------------- */
+
+private fun LazyListScope.myTagArea(
+    state: AppState,
+    onNew: () -> Unit,
+) {
+    val q = state.q.trim()
+    val all = state.myTags.filter { state.cat == "全部" || it.cat == state.cat }
+    val list = if (q.isEmpty()) all else all.filter {
+        it.name.contains(q, true) || it.content.contains(q, true) || it.tags.any { t -> t.contains(q, true) }
+    }
+    item(key = "my_head") {
+        val ps = Ps
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("我的标签", color = ps.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("把常用提示词组合存成自己的标签，单击即可整组加入 / 移出已选。", color = ps.text3, fontSize = 11.5.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+            Spacer(Modifier.width(8.dp))
+            PsBtn("＋ 新建标签", size = 1, kind = BtnKind.Primary, modifier = Modifier.testTag("my_new_tag")) { onNew() }
+        }
+    }
+    if (list.isEmpty()) {
+        item(key = "my_empty") {
+            EmptyHint(
+                if (all.isEmpty()) "还没有我的标签" else "没有匹配的我的标签",
+                if (all.isEmpty()) "点「＋ 新建标签」，填写标签名称和提示词内容（支持多个提示词与权重写法）。" else "换个关键词，或新建一个我的标签",
+            )
+        }
+    } else {
+        itemsIndexed(
+            items = list,
+            key = { _, t -> "mytag:" + t.id },
+            contentType = { _, _ -> 1 },
+        ) { idx, t ->
+            MyTagRow(state, t, idx != list.lastIndex)
+        }
+    }
+}
+
+@Composable
+private fun MyTagRow(state: AppState, t: MyTag, showGapAfter: Boolean) {
+    val ps = Ps
+    val selected = state.myTagSelected(t)
+    val bg by animateColorAsState(if (selected) ps.accentSoft else Color.Transparent, tween(PsMotion.FAST_MS, easing = PsMotion.EaseOut), label = "myTagBg")
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .psCard(16.dp)
+                .background(bg, RoundedCornerShape(16.dp))
+                .pressClick(scaleDown = 0.985f) { state.toggleMyTag(t) }
+                .testTag("my_tag_${t.id}")
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t.name, color = if (selected) ps.accentDeep else ps.text, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        t.tags.joinToString(", "),
+                        color = if (selected) ps.accentDeep else ps.text2,
+                        fontSize = 12.5.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.size(27.dp).clip(CircleShape).background(if (selected) ps.accent else Color.Transparent)
+                        .border(1.5.dp, if (selected) ps.accent else ps.sepStrong, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    else Text("＋", color = ps.text3, fontSize = 15.sp)
+                }
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    Modifier.size(34.dp).pressClick(scaleDown = 0.88f) { state.deleteMyTag(t.id) }
+                        .clip(CircleShape)
+                        .testTag("my_tag_del_${t.id}")
+                        .semantics { contentDescription = "删除我的标签：${t.name}" },
+                    contentAlignment = Alignment.Center,
+                ) { Text("×", color = ps.text3, fontSize = 18.sp) }
+            }
+            Text(
+                "${t.tags.size} 个标签" + if (t.cat.isNotEmpty()) " · ${if (t.cat == "自定义") "其他" else t.cat}" else "",
+                color = ps.text3, fontSize = 10.5.sp, modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        if (showGapAfter) Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+internal fun NewMyTagDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> Unit) {
+    val ps = Ps
+    var name by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    val parsed = remember(content) { parseMyTagPrompt(content) }
+    BackHandler(onBack = onDismiss)
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(ps.sheetBg)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp)
+                .testTag("my_tag_dialog"),
+        ) {
+            Text("新建我的标签", color = ps.text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+            Text("保存后可在「我的」里一键加入或移出已选标签。", color = ps.text3, fontSize = 11.5.sp, modifier = Modifier.padding(top = 3.dp, bottom = 14.dp))
+            Text("标签名称", color = ps.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
+            PsInput(
+                value = name, onChange = { if (it.length <= 40) name = it },
+                modifier = Modifier.fillMaxWidth().testTag("my_tag_name"),
+                placeholder = "例如：肤色丝袜组合",
+            )
+            Spacer(Modifier.height(12.dp))
+            Text("提示词内容", color = ps.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
+            PsInput(
+                value = content, onChange = { content = it },
+                modifier = Modifier.fillMaxWidth().testTag("my_tag_content"),
+                placeholder = "beige tights 或 (flesh-colored pantyhose:1.4), (beige tights:1.5)",
+                singleLine = false, minHeight = 92.dp, fontSize = 14.sp,
+            )
+            Text("支持单个或多个提示词，用中英文逗号 / 换行分隔；带权重的写法会自动去掉权重并去重。", color = ps.text3, fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp))
+            if (parsed.isNotEmpty()) {
+                Text(
+                    "将解析为：${parsed.joinToString(", ")}",
+                    color = ps.accent, fontSize = 11.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(top = 6.dp).testTag("my_tag_preview"),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PsBtn("取消", modifier = Modifier.weight(1f).testTag("my_tag_cancel")) { onDismiss() }
+                PsBtn("确认", kind = BtnKind.Primary, modifier = Modifier.weight(1f).testTag("my_tag_confirm")) { onConfirm(name, content) }
             }
         }
     }

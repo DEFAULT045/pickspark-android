@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.pickspark.app.AppState
 import com.pickspark.app.Sheet
 import com.pickspark.app.core.SelTag
+import com.pickspark.app.core.displayName
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -73,7 +74,7 @@ fun SelectedScreen(state: AppState) {
     Column(
         Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = nav + 206.dp)
     ) {
-        if (count == 0 && state.chars.isEmpty() && state.loraSelected.isEmpty()) {
+        if (count == 0 && state.chars.isEmpty() && state.selectedLoras().isEmpty()) {
             Text("02 / COMPOSE", color = ps.text3, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 14.dp, bottom = 10.dp))
             Column(
                 Modifier.fillMaxWidth().psCard(20.dp).padding(horizontal = 22.dp, vertical = 34.dp),
@@ -137,11 +138,12 @@ fun SelectedScreen(state: AppState) {
                 Text("检测到可能冲突：${conflicts.joinToString("；")}", color = if (ps.dark) Color(0xFFFFB340) else Color(0xFFB25000), fontSize = 12.5.sp, lineHeight = 19.sp)
             }
         }
-        // 已选 LoRA（单击 LoRA 卡片选中后在这里标出；生成时触发词会放在提示词最前面）
+        // 已选 LoRA / Lora 组合（生成时触发词会放在提示词最前面）
         val selLoras = state.selectedLoras()
+        val activeCombo = state.activeLoraCombo()
         if (selLoras.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("已选 LoRA", color = ps.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(if (activeCombo != null) "已选 Lora 组合" else "已选 LoRA", color = ps.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(7.dp))
                 Text(
                     "${selLoras.size}",
@@ -151,7 +153,8 @@ fun SelectedScreen(state: AppState) {
                 Spacer(Modifier.weight(1f))
                 Text("触发词生成时置顶", color = ps.text3, fontSize = 11.5.sp)
             }
-            selLoras.forEach { item ->
+            if (activeCombo != null) {
+                // 组合整体展示为一个卡片；取消组合后才可以重新单选 LoRA 或其他组合
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 9.dp).psCard(16.dp).padding(horizontal = 12.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -164,7 +167,41 @@ fun SelectedScreen(state: AppState) {
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(item.name, color = ps.text, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(activeCombo.name, color = ps.text, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "组合内 ${selLoras.size} 个 LoRA：${selLoras.joinToString("、") { it.displayName }}",
+                            color = ps.accentDeep, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                        Text(
+                            "生成时包含组合内全部触发词",
+                            color = ps.text3, fontSize = 11.sp, modifier = Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.size(28.dp).clip(CircleShape).background(ps.fill)
+                            .pressClick(scaleDown = 0.88f) { state.toggleLoraComboSelected(activeCombo.id) }
+                            .semantics { contentDescription = "取消选择 Lora 组合：${activeCombo.name}" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Close, null, tint = ps.text2, modifier = Modifier.size(15.dp))
+                    }
+                }
+            } else selLoras.forEach { item ->
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 9.dp).psCard(16.dp).padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(30.dp).clip(CircleShape).background(Color(0x2434C759)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Check, null, tint = Color(0xFF34C759), modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(item.displayName, color = ps.text, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             if (item.trigger.isEmpty()) "未设置触发词 · 生成时跳过" else "触发词：${item.trigger}",
                             color = if (item.trigger.isEmpty()) ps.text3 else ps.accentDeep,
@@ -176,7 +213,7 @@ fun SelectedScreen(state: AppState) {
                     Box(
                         Modifier.size(28.dp).clip(CircleShape).background(ps.fill)
                             .pressClick(scaleDown = 0.88f) { state.toggleLoraSelected(item.uri) }
-                            .semantics { contentDescription = "取消选择 LoRA：${item.name}" },
+                            .semantics { contentDescription = "取消选择 LoRA：${item.displayName}" },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.Rounded.Close, null, tint = ps.text2, modifier = Modifier.size(15.dp))

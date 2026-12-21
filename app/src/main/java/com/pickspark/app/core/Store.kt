@@ -31,8 +31,6 @@ data class Settings(
     val models: List<String>? = null,
     val resultNeg: Boolean = true,
     val copyScope: String = "selected",
-    val dailyNotify: Boolean = true,
-    val dailyTime: String = "09:00",
     val civitaiKey: String = "",
     val previewCache: Boolean = true,
     val checkUpdate: Boolean = true,
@@ -46,36 +44,6 @@ data class ApiCfg(
     val url: String = "https://api.deepseek.com",
     val model: String = "deepseek-chat",
     val key: String = "",
-)
-
-data class DailyItem(
-    val id: Long = 0,
-    val imageUrl: String = "",
-    val pageUrl: String = "",
-    val prompt: String = "",
-    val negativePrompt: String = "",
-    val steps: String = "",
-    val cfg: String = "",
-    val seed: String = "",
-    val sampler: String = "",
-    val model: String = "",
-    val author: String = "",
-    val size: String = "",
-    val likes: Long? = null,
-    val nsfwLevel: String = "None",
-)
-
-data class DailyState(
-    val loading: Boolean = false,
-    val error: String = "",
-    val notice: String = "",
-    val date: String = "",
-    val sig: String = "",
-    val period: String = "",
-    val pool: List<DailyItem> = emptyList(),
-    val index: Int = 0,
-    val item: DailyItem? = null,
-    val fetchedAt: Long = 0,
 )
 
 data class SelTag(
@@ -145,7 +113,6 @@ object Codec {
         put("theme", JsonPrimitive(s.theme)); put("colorMode", JsonPrimitive(s.colorMode))
         if (s.models != null) put("models", buildJsonArray { s.models.forEach { add(JsonPrimitive(it)) } })
         put("resultNeg", JsonPrimitive(s.resultNeg)); put("copyScope", JsonPrimitive(s.copyScope))
-        put("dailyNotify", JsonPrimitive(s.dailyNotify)); put("dailyTime", JsonPrimitive(s.dailyTime))
         put("civitaiKey", JsonPrimitive(s.civitaiKey)); put("previewCache", JsonPrimitive(s.previewCache))
         put("checkUpdate", JsonPrimitive(s.checkUpdate))
         put("glass", JsonPrimitive(s.glass))
@@ -169,8 +136,6 @@ object Codec {
                 models = if (o.containsKey("models")) jstrList(o["models"]) else null,
                 resultNeg = if (o.containsKey("resultNeg")) jbool(o["resultNeg"]) else true,
                 copyScope = jstr(o["copyScope"]).ifEmpty { d.copyScope },
-                dailyNotify = if (o.containsKey("dailyNotify")) jbool(o["dailyNotify"]) else true,
-                dailyTime = jstr(o["dailyTime"]).ifEmpty { d.dailyTime },
                 civitaiKey = jstr(o["civitaiKey"]),
                 previewCache = if (o.containsKey("previewCache")) jbool(o["previewCache"]) else true,
                 checkUpdate = if (o.containsKey("checkUpdate")) jbool(o["checkUpdate"]) else true,
@@ -284,45 +249,6 @@ object Codec {
             json.parseToJsonElement(text).jsonArray.map { val o = it.jsonObject; HistItem(jstr(o["t"]), jstr(o["text"])) }
         } catch (e: Exception) {
             emptyList()
-        }
-    }
-
-    /* ----- 每日一图 ----- */
-    private fun dailyItemJson(it: DailyItem): JsonObject = buildJsonObject {
-        put("id", JsonPrimitive(it.id)); put("imageUrl", JsonPrimitive(it.imageUrl)); put("pageUrl", JsonPrimitive(it.pageUrl))
-        put("prompt", JsonPrimitive(it.prompt)); put("negativePrompt", JsonPrimitive(it.negativePrompt))
-        put("steps", JsonPrimitive(it.steps)); put("cfg", JsonPrimitive(it.cfg)); put("seed", JsonPrimitive(it.seed))
-        put("sampler", JsonPrimitive(it.sampler)); put("model", JsonPrimitive(it.model)); put("author", JsonPrimitive(it.author))
-        put("size", JsonPrimitive(it.size)); it.likes?.let { l -> put("likes", JsonPrimitive(l)) }
-        put("nsfwLevel", JsonPrimitive(it.nsfwLevel))
-    }
-
-    private fun dailyItemFrom(o: JsonObject): DailyItem = DailyItem(
-        id = jlong(o["id"]), imageUrl = jstr(o["imageUrl"]), pageUrl = jstr(o["pageUrl"]), prompt = jstr(o["prompt"]),
-        negativePrompt = jstr(o["negativePrompt"]), steps = jstr(o["steps"]), cfg = jstr(o["cfg"]), seed = jstr(o["seed"]),
-        sampler = jstr(o["sampler"]), model = jstr(o["model"]), author = jstr(o["author"]), size = jstr(o["size"]),
-        likes = (o["likes"] as? JsonPrimitive)?.longOrNull, nsfwLevel = jstr(o["nsfwLevel"]).ifEmpty { "None" },
-    )
-
-    fun dailyToJson(d: DailyState): String = buildJsonObject {
-        put("date", JsonPrimitive(d.date)); put("sig", JsonPrimitive(d.sig)); put("period", JsonPrimitive(d.period))
-        put("index", JsonPrimitive(d.index)); put("fetchedAt", JsonPrimitive(d.fetchedAt))
-        put("pool", buildJsonArray { d.pool.forEach { add(dailyItemJson(it)) } })
-        d.item?.let { put("item", dailyItemJson(it)) }
-    }.toString()
-
-    fun dailyFromJson(text: String?): DailyState {
-        if (text.isNullOrEmpty()) return DailyState()
-        return try {
-            val o = json.parseToJsonElement(text).jsonObject
-            val pool = (o["pool"] as? JsonArray)?.map { dailyItemFrom(it.jsonObject) } ?: emptyList()
-            DailyState(
-                date = jstr(o["date"]), sig = jstr(o["sig"]), period = jstr(o["period"]),
-                pool = pool, index = jint(o["index"]), item = (o["item"] as? JsonObject)?.let { dailyItemFrom(it) },
-                fetchedAt = jlong(o["fetchedAt"]),
-            )
-        } catch (e: Exception) {
-            DailyState()
         }
     }
 

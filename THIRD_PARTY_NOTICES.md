@@ -26,5 +26,5 @@ PickSpark（`DEFAULT045/pickspark-android`）以 MIT 许可发布。以下项目
 
 ## 数据与在线服务
 
-- 每日一图使用 Civitai 公开接口；标签预览图来自 Safebooru；版本更新检查使用 GitHub Releases。相关内容与商标归各服务方所有。
+- LoRA 封面搜索使用 Civitai 公开接口；标签预览图来自 Safebooru；版本更新检查使用 GitHub Releases。相关内容与商标归各服务方所有。
 - 应用图标与启动图为原创生成；词库与画风图版权归原项目及各权利人所有。

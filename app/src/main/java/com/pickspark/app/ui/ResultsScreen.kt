@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +41,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -155,12 +159,17 @@ fun ResultsScreen(state: AppState) {
                             .animateItem(placementSpec = PsMotion.snappy(), fadeInSpec = tween(220, easing = PsMotion.EaseOut), fadeOutSpec = tween(140, easing = PsMotion.EaseInOut))
                             .graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 24f }
                     ) {
-                        ResultBlock(state, b, baseIdx + idx + 1, copied = copiedKey == b.key) {
-                            if (state.copyText(b.text)) {
-                                copiedKey = b.key
-                                state.toast("已复制：${b.title}")
-                            } else state.toast("复制失败，请长按文本手动复制")
-                        }
+                        ResultBlock(
+                            state, b, baseIdx + idx + 1,
+                            copied = copiedKey == b.key,
+                            onCopy = {
+                                if (state.copyText(b.text)) {
+                                    copiedKey = b.key
+                                    state.toast("已复制：${b.title}")
+                                } else state.toast("复制失败，请长按文本手动复制")
+                            },
+                            onSend = { state.copyAndOpenNightmare(b) },
+                        )
                     }
                 }
             }
@@ -174,7 +183,14 @@ fun ResultsScreen(state: AppState) {
 }
 
 @Composable
-private fun ResultBlock(state: AppState, b: OutBlock, no: Int, copied: Boolean, onCopy: () -> Unit) {
+private fun ResultBlock(
+    state: AppState,
+    b: OutBlock,
+    no: Int,
+    copied: Boolean,
+    onCopy: () -> Unit,
+    onSend: () -> Unit,
+) {
     val ps = Ps
     var m = Modifier.fillMaxWidth().padding(bottom = 12.dp).psCard(18.dp)
     if (b.dark) m = m.then(Modifier.border(1.dp, Color(0x2EFF453A), RoundedCornerShape(18.dp)))
@@ -208,7 +224,28 @@ private fun ResultBlock(state: AppState, b: OutBlock, no: Int, copied: Boolean, 
             fontSize = if (b.serif) 14.sp else 13.5.sp,
             lineHeight = if (b.serif) 25.sp else 22.sp,
             fontFamily = if (b.serif) FontFamily.Serif else FontFamily.Default,
-            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 10.dp),
         )
+        // 复制并打开 Nightmare：把提示词复制到剪贴板后直接跳到 Nightmare，粘贴即可使用
+        Row(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .pressClick(scaleDown = 0.94f) { onSend() }
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ps.accent)
+                    .testTag("send_nightmare_${b.key}")
+                    .semantics { contentDescription = "复制并打开 Nightmare：${b.title}" }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Send, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("复制并打开 Nightmare", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }

@@ -40,8 +40,8 @@ class RoleFocusUiTest {
         waitText("外观与动效", 8000)
         waitText("提示词与模型", 8000)
         waitText("标签与内容", 8000)
-        waitText("每日一图", 8000)
         waitText("应用与更新", 8000)
+        assertTrue("每日一图应已删除", rule.onAllNodesWithText("每日一图").fetchSemanticsNodes().isEmpty())
         rule.waitForIdle()
         rule.onNodeWithText("外观与动效").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
@@ -50,7 +50,7 @@ class RoleFocusUiTest {
         rule.onNodeWithContentDescription("返回").performSemanticsAction(SemanticsActions.OnClick)
         waitText("按分类进入子界面", 8000, substring = true)
         assertEquals("root", st.settingsPage)
-        rule.runOnUiThread { st.sheet = null }
+        rule.runOnUiThread { st.closeSettingsSurface() }
         rule.waitForIdle()
     }
 

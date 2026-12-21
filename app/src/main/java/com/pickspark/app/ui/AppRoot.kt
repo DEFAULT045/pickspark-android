@@ -88,6 +88,7 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -156,6 +157,10 @@ fun PickSparkRoot(state: AppState) {
                             // Lora Manager：沿用应用自定义背景（不覆盖、不虚化、不启用液态玻璃）
                             AppBackground(state)
                             LoraManagerScreen(state)
+                        } else if (state.fullSettings) {
+                            // 全屏设置界面（由顶部下拉功能面板进入）：沿用自定义背景 + 半透明蒙层
+                            AppBackground(state)
+                            FullSettingsScreen(state)
                         } else {
                             if (!glassOn) {
                                 AppBackground(state)
@@ -214,6 +219,13 @@ fun PickSparkRoot(state: AppState) {
                             TabBar(state, if (glassOn) appSource else null)
                         }
                     }
+                }
+                FunctionPanel(state)
+                if (state.myTagDialog) {
+                    NewMyTagDialog(
+                        onDismiss = { state.closeMyTagDialog() },
+                        onConfirm = { name, content -> if (state.addMyTag(name, content)) state.closeMyTagDialog() },
+                    )
                 }
                 SheetHost(state)
                 ToastHost(state, Modifier.align(Alignment.BottomCenter))
@@ -281,8 +293,8 @@ private fun TabScreen(key: String, state: AppState) {
         "library" -> LibraryScreen(state)
         "selected" -> SelectedScreen(state)
         "results" -> ResultsScreen(state)
-        "draft" -> DraftScreen(state)
-        else -> DailyScreen(state)
+        "draft" -> if (state.selectedModels().contains("moss")) DraftScreen(state) else LibraryScreen(state)
+        else -> LibraryScreen(state)
     }
 }
 
@@ -629,11 +641,74 @@ private fun BootScreen(state: AppState, onIntroDone: () -> Unit = {}) {
 
 /* ==================== 顶栏 ==================== */
 
+/**
+ * 下拉松手判定：面板与手指 1:1 跟手后，拖过整屏 30% 或「已经拉动一点 + 快速下滑（≥450dp/s）」即展开，
+ * 否则从当前位置弹回。velocityPxPerSec 为手指竖直速度（px/s），density 用于换算 dp/s。
+ */
+internal fun shouldOpenFunctionPanel(fraction: Float, velocityPxPerSec: Float, density: Float): Boolean {
+    if (fraction >= 0.30f) return true
+    val dpPerSec = velocityPxPerSec / density.coerceAtLeast(0.01f)
+    return fraction >= 0.05f && dpPerSec >= 450f
+}
+
+
 @Composable
 private fun TopBar(state: AppState, glassSource: BackdropSource? = null, modifier: Modifier = Modifier) {
     val ps = Ps
+    val view = LocalView.current
+    // 在顶栏向下拉：拉出全屏功能面板（设置 / 词库）
+    val pullMod = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var pulling = false
+            var prevY = down.position.y
+            var prevT = down.uptimeMillis
+            var velocityY = 0f
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val c = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!c.pressed) {
+                    if (pulling) c.consume()
+                    break
+                }
+                val curDy = c.position.y - down.position.y
+                val curDx = c.position.x - down.position.x
+                if (!pulling && curDy > viewConfiguration.touchSlop && curDy > abs(curDx)) {
+                    pulling = true
+                    state.functionDragging = true
+                    prevY = c.position.y
+                    prevT = c.uptimeMillis
+                    PsHaptics.tick(view)
+                }
+                if (pulling) {
+                    c.consume()
+                    // 与手指 1:1 跟手：进度 = 手指下拉距离 / 整屏高度（面板位移 = 手指位移，读取在图层阶段）
+                    val panelH = view.height.coerceAtLeast(1).toFloat()
+                    state.functionPull = (curDy / panelH).coerceIn(0f, 1f)
+                    val dt = (c.uptimeMillis - prevT).toFloat()
+                    if (dt > 0f) {
+                        val v = (c.position.y - prevY) / dt * 1000f
+                        velocityY = if (velocityY == 0f) v else velocityY * 0.6f + v * 0.4f
+                        prevY = c.position.y
+                        prevT = c.uptimeMillis
+                    }
+                }
+            }
+            if (pulling) {
+                val frac = state.functionPull
+                if (shouldOpenFunctionPanel(frac, velocityY, density)) {
+                    state.functionOpen = true
+                    state.functionDragging = false
+                    PsHaptics.confirm(view)
+                } else {
+                    // 未达阈值：交给面板从当前位置弹回，不直接把进度清零造成闪断
+                    state.cancelFunctionPull()
+                }
+            }
+        }
+    }
     Row(
-        modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+        modifier = modifier.fillMaxWidth().then(pullMod).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp).testTag("top_bar"),
         verticalAlignment = Alignment.Bottom,
     ) {
         Column(Modifier.weight(1f)) {
@@ -663,47 +738,25 @@ private fun TopBar(state: AppState, glassSource: BackdropSource? = null, modifie
             } else {
                 Modifier.clip(RoundedCornerShape(17.dp)).background(ps.cardBrush)
             }
-            if (state.tab == "daily") {
-                val dotColor = when (state.apiState) {
-                    "ok" -> Color(0xFF34C759)
-                    "fail" -> Color(0xFFFF453A)
-                    else -> ps.text3
-                }
-                val apiText = if (state.hasApi()) (state.apiCfg.model.ifEmpty { "API" }) else "API 未配置"
-                Row(
-                    Modifier
-                        .height(34.dp)
-                        .pressClick(scaleDown = 0.95f) { state.sheet = Sheet.Api }
-                        .then(pillShape)
-                        .padding(horizontal = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Dot(dotColor, 7.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(apiText, color = ps.text2, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.width(72.dp))
-                }
-            } else {
-                Row(
-                    Modifier
-                        .height(34.dp)
-                        .pressClick(scaleDown = 0.95f) {
-                            if (state.loraTreeUri.isNotEmpty()) {
-                                state.openLoraManager()
-                            } else {
-                                state.loraGuide = true
-                            }
+            Row(
+                Modifier
+                    .height(34.dp)
+                    .pressClick(scaleDown = 0.95f) {
+                        if (state.loraTreeUri.isNotEmpty()) {
+                            state.openLoraManager()
+                        } else {
+                            state.loraGuide = true
                         }
-                        .then(pillShape)
-                        .semantics { contentDescription = "打开 Lora Manager" }
-                        .padding(horizontal = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, null, tint = ps.accent, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("LoRA", color = ps.text2, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                }
+                    }
+                    .then(pillShape)
+                    .semantics { contentDescription = "打开 Lora Manager" }
+                    .padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, null, tint = ps.accent, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("LoRA", color = ps.text2, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             }
-            PsIconBtn(Icons.Rounded.Settings, glassSource = glassSource, onClick = { state.openSettings() })
         }
     }
 }
@@ -717,7 +770,6 @@ private val TABS = listOf(
     TabDef("selected", "已选", Icons.Rounded.Layers),
     TabDef("results", "结果", Icons.Rounded.Description),
     TabDef("draft", "草稿", Icons.Rounded.Edit),
-    TabDef("daily", "每日", Icons.Rounded.PhotoLibrary),
 )
 
 @Composable
@@ -727,16 +779,12 @@ fun BoxScope.TabBar(state: AppState, glassSource: BackdropSource? = null) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     var resultSeen by remember { mutableStateOf(false) }
-    var dailySeenKey by remember { mutableStateOf("") }
     LaunchedEffect(state.tab, state.result?.ts) { if (state.tab == "results") resultSeen = true }
-    LaunchedEffect(state.tab, state.daily.date, state.daily.item?.id) {
-        if (state.tab == "daily") dailySeenKey = state.daily.date + ":" + (state.daily.item?.id ?: 0)
-    }
     val selCount = state.global.size + state.chars.sumOf { it.tags.size }
     val hasNewResult = state.result != null && !resultSeen
-    val dailyKey = state.daily.date + ":" + (state.daily.item?.id ?: 0)
-    val hasNewDaily = state.daily.item != null && dailySeenKey != dailyKey && state.online
-    val index = TABS.indexOfFirst { it.key == state.tab }.coerceAtLeast(0)
+    // 偏好模型里没有 MOSS 时隐藏底部「草稿」板块
+    val tabs = if (state.selectedModels().contains("moss")) TABS else TABS.filterNot { it.key == "draft" }
+    val index = tabs.indexOfFirst { it.key == state.tab }.coerceAtLeast(0)
     val indicator = remember { Animatable(index.toFloat()) }
     var dragging by remember { mutableStateOf(false) }
     var pendingTarget by remember { mutableIntStateOf(-1) }
@@ -744,7 +792,7 @@ fun BoxScope.TabBar(state: AppState, glassSource: BackdropSource? = null) {
     val containerShape = RoundedCornerShape(26.dp)
 
     // 外部切换（点底栏 / 代码跳转）：弹簧跟随；拖拽松手由手势带初速度自己落位
-    LaunchedEffect(index) {
+    LaunchedEffect(index, tabs.size) {
         if (pendingTarget == index) {
             pendingTarget = -1
             return@LaunchedEffect
@@ -780,37 +828,30 @@ fun BoxScope.TabBar(state: AppState, glassSource: BackdropSource? = null) {
             Box(Modifier.matchParentSize().clip(containerShape).background(ps.tabBrush).border(1.dp, ps.tabBorder, containerShape))
         }
         BoxWithConstraints(Modifier.fillMaxSize().padding(4.dp)) {
-            val slotPx = constraints.maxWidth / TABS.size.toFloat()
+            val slotPx = constraints.maxWidth / tabs.size.toFloat()
             val slotDp = with(LocalDensity.current) { slotPx.toDp() }
-            val maxIdx = (TABS.size - 1).toFloat()
-            val online = state.online
-            LaunchedEffect(slotPx) {
+            val maxIdx = (tabs.size - 1).toFloat()
+            LaunchedEffect(slotPx, tabs.size) {
                 if (!indicator.isRunning) indicator.snapTo(index.toFloat())
             }
-            val dragMod = Modifier.pointerInput(slotPx, online, index) {
+            val dragMod = Modifier.pointerInput(slotPx, tabs.size, index) {
                 val tracker = VelocityTracker()
                 fun finish(velocityPx: Float) {
                     dragging = false
                     stretch = 0f
                     val projected = (indicator.value + projectFling(velocityPx, 0.99f) / slotPx).coerceIn(0f, maxIdx)
-                    val target = projected.roundToInt().coerceIn(0, TABS.lastIndex)
-                    val targetKey = TABS[target].key
-                    val blocked = targetKey == "daily" && !online
-                    val dest = if (blocked) index else target
-                    if (!blocked) {
-                        pendingTarget = target
-                        state.switchTab(targetKey)
-                    } else {
-                        state.switchTab(targetKey) // 弹出「当前未联网」提示，不切页
-                    }
+                    val target = projected.roundToInt().coerceIn(0, tabs.lastIndex)
+                    val targetKey = tabs[target].key
+                    pendingTarget = target
+                    state.switchTab(targetKey)
                     scope.launch {
                         indicator.animateTo(
-                            dest.toFloat(),
+                            target.toFloat(),
                             if (reduce) tween(140) else PsMotion.appleSpring(0.46f, 0.86f),
                             initialVelocity = if (reduce) 0f else velocityPx / slotPx,
                         )
-                        if (pendingTarget == dest) pendingTarget = -1
-                        if (!blocked) PsHaptics.confirm(view)
+                        if (pendingTarget == target) pendingTarget = -1
+                        PsHaptics.confirm(view)
                     }
                 }
                 awaitEachGesture {
@@ -848,7 +889,7 @@ fun BoxScope.TabBar(state: AppState, glassSource: BackdropSource? = null) {
                             val raw = startVal + dx / slotPx
                             val clamped = rubberbandClamp(raw, 0f, maxIdx, slotPx * 0.4f)
                             scope.launch { indicator.snapTo(clamped) }
-                            val near = raw.roundToInt().coerceIn(0, TABS.lastIndex)
+                            val near = raw.roundToInt().coerceIn(0, tabs.lastIndex)
                             if (near != lastSlot) {
                                 lastSlot = near
                                 if (!reduce) PsHaptics.tick(view)
@@ -888,19 +929,16 @@ fun BoxScope.TabBar(state: AppState, glassSource: BackdropSource? = null) {
                     .then(indicatorMod)
             )
             Row(Modifier.fillMaxSize().then(dragMod)) {
-                TABS.forEach { t ->
+                tabs.forEach { t ->
                     val active = state.tab == t.key
-                    val offline = t.key == "daily" && !state.online
                     val act by animateFloatAsState(if (active) 1f else 0f, PsMotion.bouncy(), label = "tabAct")
                     val tint by animateColorAsState(if (active) ps.accent else ps.text3, tween(PsMotion.FAST_MS, easing = PsMotion.EaseOut), label = "tabTint")
-                    val itemAlpha by animateFloatAsState(if (offline) 0.38f else 1f, tween(220), label = "tabAlpha")
                     Box(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .testTag("tab_${t.key}")
-                            .pressClick(scaleDown = 0.93f) { state.switchTab(t.key) }
-                            .graphicsLayer { alpha = itemAlpha },
+                            .pressClick(scaleDown = 0.93f) { state.switchTab(t.key) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -920,8 +958,6 @@ fun BoxScope.TabBar(state: AppState, glassSource: BackdropSource? = null) {
                         val badge: Pair<String, Color>? = when {
                             t.key == "selected" && selCount > 0 -> state.fmtInt(selCount) to ps.accent
                             t.key == "results" && hasNewResult -> "新" to Color(0xFFFF3B30)
-                            t.key == "daily" && offline -> "离线" to ps.text3
-                            t.key == "daily" && hasNewDaily -> "新" to ps.accent
                             else -> null
                         }
                         AnimatedBadge(

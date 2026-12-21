@@ -3,7 +3,10 @@ package com.pickspark.app
 import com.pickspark.app.core.LORA_GROUPS
 import com.pickspark.app.core.LoraCivitai
 import com.pickspark.app.core.LoraCodec
+import com.pickspark.app.core.LoraCombo
+import com.pickspark.app.core.LoraComboCodec
 import com.pickspark.app.core.LoraItem
+import com.pickspark.app.core.displayName
 import com.pickspark.app.core.buildPositive
 import com.pickspark.app.core.filterLoras
 import com.pickspark.app.core.generate
@@ -206,6 +209,48 @@ class LoraTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun aliasRenamesOnlyDisplayAndRoundTrips() {
+        val item = LoraItem("content://doc/a", "Orig", "Orig.safetensors", 12, group = "画风", alias = "我的画风")
+        assertEquals("我的画风", item.displayName)
+        assertEquals("Orig", LoraItem(uri = "content://x", name = "Orig").displayName)
+
+        // 搜索可按应用内显示名匹配，也可按原名匹配
+        val items = listOf(item, LoraItem("content://doc/b", "Other", "Other.safetensors"))
+        assertEquals(listOf("content://doc/a"), filterLoras(items, "", "我的").map { it.uri })
+        assertEquals(listOf("content://doc/a"), filterLoras(items, "", "orig").map { it.uri })
+
+        // 编解码保留 alias
+        val back = LoraCodec.itemsFromJson(LoraCodec.itemsToJson(listOf(item)))
+        assertEquals("我的画风", back[0].alias)
+        assertEquals(item, back[0])
+
+        // 重新扫描保留 alias，源文件名称不变
+        val scanned = listOf(LoraItem("content://doc/a", "Orig", "Orig.safetensors", 12))
+        val merged = mergeLoraItems(scanned, listOf(item)).single()
+        assertEquals("我的画风", merged.alias)
+        assertEquals("Orig", merged.name)
+        assertEquals("Orig.safetensors", merged.fileName)
+    }
+
+    @Test
+    fun comboCodecRoundTripsAndRejectsInvalid() {
+        val combos = listOf(
+            LoraCombo("combo_1", "三件套", listOf("content://a", "content://b", "content://c")),
+            LoraCombo("combo_2", "自定义图", listOf("content://a"), cover = "/data/c.jpg"),
+        )
+        val back = LoraComboCodec.listFromJson(LoraComboCodec.listToJson(combos))
+        assertEquals(combos, back)
+        // 去重成员、丢弃缺关键字段的项
+        val parsed = LoraComboCodec.listFromJson(
+            """{"items":[{"id":"i","name":"N","members":["u1","u1","u2"]},{"id":"x","name":"","members":["u1"]},{"name":"noId","members":["u1"]},{"id":"y","name":"Y","members":[]}]}"""
+        )
+        assertEquals(1, parsed.size)
+        assertEquals(listOf("u1", "u2"), parsed[0].members)
+        assertTrue(LoraComboCodec.listFromJson("{bad").isEmpty())
+        assertTrue(LoraComboCodec.listFromJson(null).isEmpty())
     }
 
     @Test

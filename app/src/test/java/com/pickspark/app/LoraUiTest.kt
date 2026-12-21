@@ -73,19 +73,22 @@ class LoraUiTest {
     }
 
     @Test
-    fun topBarShowsLoraEntryOnNormalTabsAndApiPillOnDaily() {
+    fun topBarShowsOnlyLoraEntryOnAllTabs() {
         waitText("词库")
         waitText("LoRA")
-        assertTrue(rule.onAllNodesWithText("API 未配置").fetchSemanticsNodes().isEmpty())
         val st = state()
-        rule.runOnUiThread { st.tab = "daily" }
-        waitText("API 未配置", 5000)
+        rule.runOnUiThread { if (st.sheet is Sheet.PrefModels) st.sheet = null }
         rule.waitForIdle()
-        assertTrue(rule.onAllNodesWithText("LoRA").fetchSemanticsNodes().isEmpty())
-        rule.runOnUiThread { st.tab = "library" }
+        // 顶栏不再有 API 状态 pill（已删除每日一图）
+        assertTrue(rule.onAllNodesWithText("API 未配置").fetchSemanticsNodes().isEmpty())
+        // 切换页签后 LoRA 入口仍在
+        rule.runOnUiThread { st.switchTab("selected") }
         waitText("LoRA", 5000)
         rule.waitForIdle()
         assertTrue(rule.onAllNodesWithText("API 未配置").fetchSemanticsNodes().isEmpty())
+        rule.runOnUiThread { st.switchTab("library") }
+        waitText("LoRA", 5000)
+        rule.waitForIdle()
     }
 
     @Test
@@ -196,6 +199,8 @@ class LoraUiTest {
     @Test
     fun sourceOfflineDisablesCivitaiAndErrorShowsRetry() {
         waitText("词库")
+        // 等启动时的网络探测结束，避免它稍后把 online 改回 true 干扰离线断言
+        rule.waitUntil(8000) { rule.runOnUiThread { !state().netChecking } }
         val st = state()
         rule.runOnUiThread {
             st.online = false

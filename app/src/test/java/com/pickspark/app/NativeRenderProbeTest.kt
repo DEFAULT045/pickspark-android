@@ -44,6 +44,8 @@ class NativeRenderProbeTest {
         rule.runOnUiThread { st.settingsPage = "appearance" }
         waitText("应用背景", 8000, sub = true)
         rule.waitForIdle()
+        rule.runOnUiThread { st.closeSettingsSurface() }
+        rule.waitForIdle()
     }
 
     @Test
@@ -64,7 +66,7 @@ class NativeRenderProbeTest {
         rule.runOnUiThread { st.settingsPage = "appearance" }
         rule.waitForIdle()
         rule.runOnUiThread {
-            st.sheet = null
+            st.closeSettingsSurface()
             st.switchTab("library")
             st.updateSettings(st.settings.copy(glass = false))
         }

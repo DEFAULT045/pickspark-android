@@ -1,6 +1,7 @@
 package com.pickspark.app
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -10,9 +11,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.getBoundsInRoot
-import com.pickspark.app.core.Daily
-import com.pickspark.app.core.DailyItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,14 +32,20 @@ class TabNavigationTest {
     }
 
     @Test
-    fun dailyIsLastTabClickOnly() {
+    fun tabsOrderAndDraftHiddenWithoutMoss() {
         waitText("词库")
         val st = state()
+        rule.runOnUiThread {
+            if (st.sheet is Sheet.PrefModels) st.sheet = null
+            st.updateSettings(st.settings.copy(models = MODEL_KEYS))
+        }
+        rule.waitForIdle()
 
-        // 每日板块在最后一栏
-        val keys = listOf("library", "selected", "results", "draft", "daily")
+        // 默认偏好包含 MOSS：四个页签按顺序排列，没有每日一图
+        val keys = listOf("library", "selected", "results", "draft")
         val lefts = keys.map { rule.onNodeWithTag("tab_$it").getBoundsInRoot().left.value }
         assertEquals(lefts.sorted(), lefts)
+        assertTrue(rule.onAllNodesWithTag("tab_daily").fetchSemanticsNodes().isEmpty())
 
         // 只能通过底部导航栏切换
         rule.onNodeWithTag("tab_selected").performSemanticsAction(SemanticsActions.OnClick)
@@ -57,22 +63,24 @@ class TabNavigationTest {
         rule.waitForIdle()
         assertEquals("library", st.tab)
 
-        // 点最后一栏进入每日
-        rule.runOnUiThread {
-            val item = DailyItem(
-                id = 1, imageUrl = "", pageUrl = "https://civitai.com/images/1", prompt = "1girl, solo",
-                negativePrompt = "", steps = "28", cfg = "5", seed = "1", sampler = "Euler a",
-                model = "MOSS", author = "tester", size = "1024x1024", likes = 1,
-            )
-            st.daily = st.daily.copy(
-                date = Daily.todayKey(), sig = st.dailySig(), period = "Week",
-                pool = listOf(item), item = item, index = 0, loading = false,
-            )
-            st.online = true
-        }
-        rule.onNodeWithTag("tab_daily").performSemanticsAction(SemanticsActions.OnClick)
-        waitText("每日一图", sub = true)
+        // 草稿页可进入
+        rule.onNodeWithTag("tab_draft").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
-        assertEquals("daily", st.tab)
+        assertEquals("draft", st.tab)
+        waitText("草稿与扩写", sub = true)
+
+        // 偏好模型不含 MOSS：隐藏草稿页签并回退到词库
+        rule.runOnUiThread { st.updateSettings(st.settings.copy(models = listOf("wai"))) }
+        rule.waitForIdle()
+        assertEquals("library", st.tab)
+        assertTrue(rule.onAllNodesWithTag("tab_draft").fetchSemanticsNodes().isEmpty())
+        rule.runOnUiThread { st.switchTab("draft") }
+        rule.waitForIdle()
+        assertEquals("library", st.tab)
+
+        // 偏好包含 MOSS 时恢复
+        rule.runOnUiThread { st.updateSettings(st.settings.copy(models = MODEL_KEYS)) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("tab_draft").assertExists()
     }
 }
